@@ -21,6 +21,12 @@ class StableBaselineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "older than"):
             policy.prior_release([{"tag_name": "v0.2.0"}], "v0.1.9")
 
+    def test_oci_inventory_does_not_depend_on_github_releases(self):
+        digest = "sha256:" + "a" * 64
+        records = [{"name": digest, "metadata": {"container": {"tags": ["test", "v0.1.1"]}}}]
+        self.assertEqual(policy.stable_images("hyperme-sh/component", lambda _: records),
+                         {"v0.1.1": digest})
+
     def test_no_baseline_for_first_major_release(self):
         self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))
 

@@ -1,11 +1,9 @@
-"""Read the owner runtime baseline from immutable stable GitHub releases."""
-import hashlib
+"""Select and bind the owner runtime baseline from published stable OCI tags."""
 import json
 import os
 import re
 import sys
-from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -30,46 +28,38 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def github_bytes(path, accept, limit):
+def github(path):
     request = Request(
         f"https://api.github.com/{path}",
-        headers={"Accept": accept, "User-Agent": "owner-runtime-admission"},
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "owner-runtime-admission"},
     )
     request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
-    try:
-        response = build_opener(NoRedirect()).open(request, timeout=40)
-    except HTTPError as error:
-        if error.code != 302 or accept != "application/octet-stream":
-            raise
-        with error:
-            location = error.headers["Location"]
-            target = urlsplit(location)
-            require(target.scheme == "https" and target.hostname in {
-                "release-assets.githubusercontent.com", "objects.githubusercontent.com",
-            }, "Unexpected release asset redirect")
-        response = build_opener(NoRedirect()).open(location, timeout=40)
-    with response:
+    limit = 16 * 1024 * 1024
+    with build_opener(NoRedirect()).open(request, timeout=40) as response:
         raw = response.read(limit + 1)
     require(len(raw) <= limit, "GitHub response is oversized")
-    return raw
+    return json.loads(raw)
 
 
-def github(path):
-    return json.loads(github_bytes(path, "application/vnd.github+json", 16 * 1024 * 1024))
-
-
-def stable_releases(repository, fetch=github):
-    releases = []
+def stable_images(repository, fetch=github):
+    owner, name = repository.split("/", 1)
+    package = quote(f"{name}/runtime", safe="")
+    images = {}
     for page in range(1, 101):
-        batch = fetch(f"repos/{repository}/releases?per_page=100&page={page}")
-        require(isinstance(batch, list) and len(batch) <= 100, "Incomplete release inventory")
-        for release in batch:
-            if release["prerelease"] is False and release["draft"] is False:
-                version(release["tag_name"])
-                releases.append(release)
+        batch = fetch(f"orgs/{owner}/packages/container/{package}/versions?per_page=100&page={page}")
+        require(isinstance(batch, list) and len(batch) <= 100, "Incomplete OCI version inventory")
+        for record in batch:
+            digest = record["name"]
+            require(DIGEST.fullmatch(digest), "Invalid OCI manifest digest")
+            tags = record["metadata"]["container"]["tags"]
+            require(isinstance(tags, list), "Incomplete OCI version tags")
+            for tag in tags:
+                if TAG.fullmatch(tag):
+                    require(images.get(tag, digest) == digest, f"Ambiguous stable OCI tag: {tag}")
+                    images[tag] = digest
         if len(batch) < 100:
-            return releases
-    raise ValueError("Release inventory exceeds the verification limit")
+            return images
+    raise ValueError("OCI version inventory exceeds the verification limit")
 
 
 def prior_release(releases, target):
@@ -85,38 +75,19 @@ def prior_release(releases, target):
     return None
 
 
-def runtime_metadata(repository, release):
-    tag = release["tag_name"]
-    require(release.get("immutable") is True, f"{tag}: stable release must be immutable")
-    asset, = (asset for asset in release["assets"] if asset["name"] == "runtime.json")
-    revision = github(f"repos/{repository}/commits/{tag}")["sha"]
-    require(SHA.fullmatch(revision), "Missing stable tag revision")
-    asset_id = asset["id"]
-    require(type(asset_id) is int and asset_id > 0, "Missing stable release asset ID")
-    raw = github_bytes(f"repos/{repository}/releases/assets/{asset_id}", "application/octet-stream", 65536)
-    require("sha256:" + hashlib.sha256(raw).hexdigest() == asset.get("digest"),
-            "Stable runtime metadata differs from the immutable release asset")
-    image = f"ghcr.io/{repository}/runtime"
-    doc = json.loads(raw)
-    require(type(doc.get("schema_version")) is int and doc["schema_version"] == 1
-            and doc.get("version") == tag and doc.get("repository") == image and doc.get("revision") == revision
-            and isinstance(doc.get("digest"), str) and DIGEST.fullmatch(doc["digest"]),
-            "Stable runtime metadata does not bind the prior source and OCI image")
-    return doc
-
-
 def baseline(repository, tag, revision, digest):
     require(repository == "hyperme-sh/acl-service", "Unexpected owner repository")
     require(TAG.fullmatch(tag) and SHA.fullmatch(revision) and DIGEST.fullmatch(digest),
             "Exact tag, source, and OCI digest required")
-    releases = stable_releases(repository)
-    previous = prior_release(releases, tag)
-    current = next((release for release in releases if release["tag_name"] == tag), None)
-    if current is not None:
-        metadata = runtime_metadata(repository, current)
-        require(metadata["revision"] == revision and metadata["digest"] == digest,
-                "Published stable version differs from the qualified image")
-    return runtime_metadata(repository, previous) if previous is not None else None
+    images = stable_images(repository)
+    require(images.get(tag, digest) == digest, "Published stable version differs from the qualified image")
+    previous = prior_release([{"tag_name": name} for name in images], tag)
+    if previous is None:
+        return None
+    prior_tag = previous["tag_name"]
+    prior_revision = github(f"repos/{repository}/commits/{prior_tag}")["sha"]
+    require(SHA.fullmatch(prior_revision), "Missing stable tag revision")
+    return {"version": prior_tag, "revision": prior_revision, "digest": images[prior_tag]}
 
 
 if __name__ == "__main__":
