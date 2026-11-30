@@ -1,10 +1,11 @@
 """Compare the qualified owner OCI runtime with its previously published API."""
+import hashlib
 import json
 import re
 import subprocess
 import sys
 
-from runtime_baseline import baseline, require, version
+from runtime_baseline import baseline, github_bytes, require, version
 
 
 def equal_json(left, right):
@@ -114,6 +115,22 @@ def compare(previous, candidate, patch):
     require(compatible_openapi(previous, candidate), "The release changes an existing OpenAPI operation or schema")
 
 
+def package_contract(repository, revision, fetch=github_bytes):
+    base = f"repos/{repository}/contents/releases/candidate"
+    raw_header = "application/vnd.github.raw+json"
+    declaration = json.loads(fetch(f"{base}/release.json?ref={revision}", raw_header))
+    contract = declaration["components"]["acl-service"]
+    raw = fetch(f"{base}/contract.json?ref={revision}", raw_header)
+    require(contract["contract"] == "contract.json"
+            and hashlib.sha256(raw).hexdigest() == contract["contract_sha256"],
+            "ACL package contract differs from its tagged declaration")
+    return json.loads(raw)
+
+
+def compare_patch_contract(previous, candidate):
+    require(previous == candidate, "Patch changed the accepted ACL package contract")
+
+
 def main(repository, tag, revision, digest):
     previous = baseline(repository, tag, revision, digest)
     if previous is None:
@@ -121,7 +138,11 @@ def main(repository, tag, revision, digest):
     image = f"ghcr.io/{repository}/runtime"
     previous_api = openapi(f"{image}@{previous['digest']}", repository, previous["revision"])
     candidate_api = openapi(f"{image}@{digest}", repository, revision)
-    compare(previous_api, candidate_api, patch=version(previous["version"])[:2] == version(tag)[:2])
+    patch = version(previous["version"])[:2] == version(tag)[:2]
+    compare(previous_api, candidate_api, patch=patch)
+    if patch:
+        compare_patch_contract(package_contract(repository, previous["revision"]),
+                               package_contract(repository, revision))
 
 
 if __name__ == "__main__":

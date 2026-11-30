@@ -33,3 +33,23 @@ class StableBaselineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_patch_rejects_changed_raw_request_handler(monkeypatch):
+    from copy import deepcopy
+    import json
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "runtime_compatibility", root / "scripts/check-runtime-compatibility.py"
+    )
+    compatibility = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compatibility)
+    previous = json.loads((root / "releases/candidate/contract.json").read_text())
+    candidate = deepcopy(previous)
+    handler = "acl_service/interfaces/api/contact_routes.py"
+    assert handler in candidate["packaged_file_sha256"]
+    candidate["packaged_file_sha256"][handler] = "f" * 64
+    with unittest.TestCase().assertRaisesRegex(ValueError, "accepted ACL package contract"):
+        compatibility.compare_patch_contract(previous, candidate)

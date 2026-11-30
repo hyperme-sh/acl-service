@@ -8,6 +8,9 @@ OCI version on the same major line. The baseline manifest is verified against
 the OCI package inventory and the revision of its matching source tag. An existing stable version can only be retried
 with the same qualified image.
 
+ACL patch releases also compare the complete declared package contract with the
+previous tagged contract so manually parsed request handlers remain covered.
+
 The first release of a major line uses the owner-qualified candidate. Consumers
 admit published version tags in their own release workflows.
 

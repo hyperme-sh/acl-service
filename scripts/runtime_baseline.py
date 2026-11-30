@@ -28,17 +28,21 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def github(path):
+def github_bytes(path, accept="application/vnd.github+json"):
     request = Request(
         f"https://api.github.com/{path}",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "owner-runtime-admission"},
+        headers={"Accept": accept, "User-Agent": "owner-runtime-admission"},
     )
     request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
     limit = 16 * 1024 * 1024
     with build_opener(NoRedirect()).open(request, timeout=40) as response:
         raw = response.read(limit + 1)
     require(len(raw) <= limit, "GitHub response is oversized")
-    return json.loads(raw)
+    return raw
+
+
+def github(path):
+    return json.loads(github_bytes(path))
 
 
 def stable_images(repository, fetch=github):
