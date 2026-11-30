@@ -104,6 +104,7 @@ from acl_service.app import app
 result = {"openapi": app.openapi()}
 if sys.argv[1] == "package":
     distribution = importlib.metadata.distribution("acl-service")
+    result["package_version"] = distribution.version
     result["package"] = {"packaged_file_sha256": {
         str(path): hashlib.sha256(path.locate().read_bytes()).hexdigest()
         for path in distribution.files
@@ -115,7 +116,7 @@ if sys.argv[1] == "package":
     result["admission"] = {
         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
         for path in admission.iterdir()
-        if path.is_file() and path.suffix in (".cjs", ".js", ".json", ".mjs", ".py")
+        if path.is_file()
     }
 print(json.dumps(result))
 """
@@ -164,7 +165,7 @@ def compare_patch_contract(previous, candidate):
 
 
 def compare_admission_contract(previous, candidate):
-    require({"package.json", "package-lock.json"} <= set(previous)
+    require({"package.json", "package-lock.json", "libsociacl.so"} <= set(previous)
             and previous == candidate, "Patch changed the installed ACL admission files")
 
 
@@ -173,6 +174,8 @@ def main(repository, tag, revision, digest):
     image = f"ghcr.io/{repository}/runtime"
     candidate_runtime = runtime_contract(f"{image}@{digest}", repository, revision,
                                          include_package=True)
+    require(candidate_runtime["package_version"] == tag.removeprefix("v"),
+            "Installed package version differs from the requested OCI tag")
     verify_package_contract(package_contract(repository, revision), candidate_runtime["package"])
     if previous is None:
         return
