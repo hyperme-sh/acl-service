@@ -9,7 +9,7 @@ the OCI package inventory and the revision of its matching source tag. An existi
 with the same qualified image.
 
 ACL patch releases also compare the complete declared package contract with the
-previous tagged contract so manually parsed request handlers remain covered.
+previous tagged contract and verify both package file manifests against the OCI images so manually parsed request handlers remain covered.
 
 The first release of a major line uses the owner-qualified candidate. Consumers
 admit published version tags in their own release workflows.

@@ -84,7 +84,7 @@ def compatible_openapi(old, new):
     return equal_json(stripped, old)
 
 
-def openapi(image, repository, revision, *, run=subprocess.run):
+def runtime_contract(image, repository, revision, *, include_package, run=subprocess.run):
     run(["docker", "pull", image], check=True, capture_output=True, timeout=180)
     inspect = run(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image],
                   check=True, capture_output=True, text=True, timeout=30)
@@ -93,11 +93,28 @@ def openapi(image, repository, revision, *, run=subprocess.run):
     source_matches = source == f"https://github.com/{repository}"
     require(source_matches and labels.get("org.opencontainers.image.revision") == revision,
             "The OCI image does not identify the expected source revision")
-    code = "import json; from acl_service.app import app; print(json.dumps(app.openapi()))"
+    code = """
+import hashlib
+import importlib.metadata
+import json
+import sys
+from acl_service.app import app
+
+result = {"openapi": app.openapi()}
+if sys.argv[1] == "package":
+    distribution = importlib.metadata.distribution("acl-service")
+    result["packaged_file_sha256"] = {
+        str(path): hashlib.sha256(path.locate().read_bytes()).hexdigest()
+        for path in distribution.files
+        if path.parts[0] == "acl_service" and path.suffix != ".pyc"
+    }
+print(json.dumps(result))
+"""
+    mode = "package" if include_package else "openapi"
     exported = run(["docker", "run", "--rm", "--network", "none", "--read-only",
                     "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m", "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges", "--entrypoint", "python",
-                    image, "-I", "-B", "-c", code], check=True, capture_output=True, text=True, timeout=60)
+                    image, "-I", "-B", "-c", code, mode], check=True, capture_output=True, text=True, timeout=60)
     require(len(exported.stdout) <= 4 * 1024 * 1024, "Runtime API document is oversized")
     return json.loads(exported.stdout)
 
@@ -127,7 +144,10 @@ def package_contract(repository, revision, fetch=github_bytes):
     return json.loads(raw)
 
 
-def compare_patch_contract(previous, candidate):
+def compare_patch_contract(previous, candidate, previous_files, candidate_files):
+    require(previous_files == previous["packaged_file_sha256"]
+            and candidate_files == candidate["packaged_file_sha256"],
+            "Tagged package contract differs from the qualified runtime")
     require(previous == candidate, "Patch changed the accepted ACL package contract")
 
 
@@ -136,13 +156,17 @@ def main(repository, tag, revision, digest):
     if previous is None:
         return
     image = f"ghcr.io/{repository}/runtime"
-    previous_api = openapi(f"{image}@{previous['digest']}", repository, previous["revision"])
-    candidate_api = openapi(f"{image}@{digest}", repository, revision)
     patch = version(previous["version"])[:2] == version(tag)[:2]
-    compare(previous_api, candidate_api, patch=patch)
+    previous_runtime = runtime_contract(f"{image}@{previous['digest']}", repository,
+                                        previous["revision"], include_package=patch)
+    candidate_runtime = runtime_contract(f"{image}@{digest}", repository,
+                                         revision, include_package=patch)
+    compare(previous_runtime["openapi"], candidate_runtime["openapi"], patch=patch)
     if patch:
         compare_patch_contract(package_contract(repository, previous["revision"]),
-                               package_contract(repository, revision))
+                               package_contract(repository, revision),
+                               previous_runtime["packaged_file_sha256"],
+                               candidate_runtime["packaged_file_sha256"])
 
 
 if __name__ == "__main__":

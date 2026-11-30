@@ -52,4 +52,8 @@ def test_patch_rejects_changed_raw_request_handler(monkeypatch):
     assert handler in candidate["packaged_file_sha256"]
     candidate["packaged_file_sha256"][handler] = "f" * 64
     with unittest.TestCase().assertRaisesRegex(ValueError, "accepted ACL package contract"):
-        compatibility.compare_patch_contract(previous, candidate)
+        compatibility.compare_patch_contract(previous, candidate, previous["packaged_file_sha256"],
+                                             candidate["packaged_file_sha256"])
+    with unittest.TestCase().assertRaisesRegex(ValueError, "qualified runtime"):
+        compatibility.compare_patch_contract(previous, previous, previous["packaged_file_sha256"],
+                                             candidate["packaged_file_sha256"])
