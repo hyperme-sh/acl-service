@@ -1,11 +1,12 @@
 """Read the owner runtime baseline from immutable stable GitHub releases."""
 import hashlib
 import json
-from pathlib import Path
+import os
 import re
-import subprocess
 import sys
-import tempfile
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -24,8 +25,37 @@ def version(tag):
     return tuple(map(int, match.groups()))
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+def github_bytes(path, accept, limit):
+    request = Request(
+        f"https://api.github.com/{path}",
+        headers={"Accept": accept, "User-Agent": "owner-runtime-admission"},
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    try:
+        response = build_opener(NoRedirect()).open(request, timeout=40)
+    except HTTPError as error:
+        if error.code != 302 or accept != "application/octet-stream":
+            raise
+        with error:
+            location = error.headers["Location"]
+            target = urlsplit(location)
+            require(target.scheme == "https" and target.hostname in {
+                "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+            }, "Unexpected release asset redirect")
+        response = build_opener(NoRedirect()).open(location, timeout=40)
+    with response:
+        raw = response.read(limit + 1)
+    require(len(raw) <= limit, "GitHub response is oversized")
+    return raw
+
+
 def github(path):
-    return json.loads(subprocess.check_output(["gh", "api", path], timeout=40))
+    return json.loads(github_bytes(path, "application/vnd.github+json", 16 * 1024 * 1024))
 
 
 def stable_releases(repository, fetch=github):
@@ -61,12 +91,9 @@ def runtime_metadata(repository, release):
     asset, = (asset for asset in release["assets"] if asset["name"] == "runtime.json")
     revision = github(f"repos/{repository}/commits/{tag}")["sha"]
     require(SHA.fullmatch(revision), "Missing stable tag revision")
-    with tempfile.TemporaryDirectory(prefix="owner-runtime-baseline-") as directory:
-        subprocess.run(["gh", "release", "download", tag, "--repo", repository,
-                        "--pattern", "runtime.json", "--dir", directory], check=True, timeout=60)
-        path = Path(directory) / "runtime.json"
-        require(path.stat().st_size <= 65536, "Stable runtime metadata is oversized")
-        raw = path.read_bytes()
+    asset_id = asset["id"]
+    require(type(asset_id) is int and asset_id > 0, "Missing stable release asset ID")
+    raw = github_bytes(f"repos/{repository}/releases/assets/{asset_id}", "application/octet-stream", 65536)
     require("sha256:" + hashlib.sha256(raw).hexdigest() == asset.get("digest"),
             "Stable runtime metadata differs from the immutable release asset")
     image = f"ghcr.io/{repository}/runtime"
@@ -79,6 +106,7 @@ def runtime_metadata(repository, release):
 
 
 def baseline(repository, tag, revision, digest):
+    require(repository == "hyperme-sh/acl-service", "Unexpected owner repository")
     require(TAG.fullmatch(tag) and SHA.fullmatch(revision) and DIGEST.fullmatch(digest),
             "Exact tag, source, and OCI digest required")
     releases = stable_releases(repository)
