@@ -94,12 +94,13 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           unset GH_TOKEN
           image_id=$(docker image inspect "$QUALIFIED_IMAGE" --format '{{.Id}}')
-          python3 scripts/publish_container.py --revision "$GITHUB_SHA" --image-id "$image_id" --channel test --publish > "$output"
+          python3 scripts/publish_container.py --revision "$GITHUB_SHA" --image-id "$image_id" --channel test \
+            --qualified-tag "sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --publish > "$output"
           cat "$output"
           python3 - "$output" "$GITHUB_OUTPUT" <<'OUTPUT'
           import json, re, sys
           rows = [json.loads(line) for line in open(sys.argv[1]) if line.startswith('{"published":')]
-          row, = rows
+          row, = (row for row in rows if row['published'].endswith(':test'))
           digest, = row['registry_digests']
           assert re.fullmatch(r'ghcr.io/hyperme-sh/acl-service/runtime@sha256:[a-f0-9]{64}', digest)
           with open(sys.argv[2], 'a') as target:

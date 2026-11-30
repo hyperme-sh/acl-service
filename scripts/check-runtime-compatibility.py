@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-from runtime_baseline import baseline, github_bytes, require, version
+from runtime_baseline import github_bytes, require, version
 
 
 def equal_json(left, right):
@@ -85,7 +85,6 @@ def compatible_openapi(old, new):
 
 
 def runtime_contract(image, repository, revision, *, include_package, run=subprocess.run):
-    run(["docker", "pull", image], check=True, capture_output=True, timeout=180)
     inspect = run(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image],
                   check=True, capture_output=True, text=True, timeout=30)
     labels = json.loads(inspect.stdout)
@@ -121,7 +120,7 @@ if sys.argv[1] == "package":
 print(json.dumps(result))
 """
     mode = "package" if include_package else "openapi"
-    exported = run(["docker", "run", "--rm", "--network", "none", "--read-only",
+    exported = run(["docker", "run", "--pull=never", "--rm", "--network", "none", "--read-only",
                     "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m", "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges", "--entrypoint", "python",
                     image, "-I", "-B", "-c", code, mode], check=True, capture_output=True, text=True, timeout=60)
@@ -169,20 +168,17 @@ def compare_admission_contract(previous, candidate):
             and previous == candidate, "Patch changed the installed ACL admission files")
 
 
-def main(repository, tag, revision, digest):
-    previous = baseline(repository, tag, revision, digest)
-    image = f"ghcr.io/{repository}/runtime"
-    candidate_runtime = runtime_contract(f"{image}@{digest}", repository, revision,
-                                         include_package=True)
+def main(repository, tag, revision, image, previous_tag, previous_revision, previous_image):
+    candidate_runtime = runtime_contract(image, repository, revision, include_package=True)
     require(candidate_runtime["package_version"] == tag.removeprefix("v"),
             "Installed package version differs from the requested OCI tag")
     verify_package_contract(package_contract(repository, revision), candidate_runtime["package"])
-    if previous is None:
+    if not previous_tag:
         return
 
-    patch = version(previous["version"])[:2] == version(tag)[:2]
-    previous_runtime = runtime_contract(f"{image}@{previous['digest']}", repository,
-                                        previous["revision"], include_package=patch)
+    patch = version(previous_tag)[:2] == version(tag)[:2]
+    previous_runtime = runtime_contract(previous_image, repository, previous_revision,
+                                        include_package=patch)
     compare(previous_runtime["openapi"], candidate_runtime["openapi"], patch=patch)
     if patch:
         compare_patch_contract(previous_runtime["package"], candidate_runtime["package"])

@@ -75,6 +75,7 @@ jobs:
           }
           qualified=$(verify_run "$QUALIFICATION_RUN" push main .github/workflows/package.yml)
           qualification_attempt=$(jq -er .run_attempt <<<"$qualified")
+          qualified_tag="sha-$tag_sha-$QUALIFICATION_RUN-$qualification_attempt"
           job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$qualification_attempt/jobs?per_page=100" |
             jq -es '[.[].jobs[] | select(.name == "image" and .conclusion == "success" and
               any(.steps[]; .name == "Publish qualified current main to moving TEST" and .conclusion == "success")) | .id] | select(length == 1) | .[0]')
@@ -83,32 +84,68 @@ jobs:
             log_options+=(--allow-escape-sequences)
           fi
           digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
-            sed -nE 's/^[^[:space:]]+ test: digest: (sha256:[a-f0-9]{64}) size: [0-9]+\r?$/\1/p' |
+            awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
             sort -u)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/owner-stable-registry.XXXXXX")
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          candidate_local="owner-qualification:current-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          previous_local=
+          cleanup() {
+            docker image rm "$candidate_local" >/dev/null 2>&1 || true
+            [[ -z "$previous_local" ]] || docker image rm "$previous_local" >/dev/null 2>&1 || true
+            rm -rf -- "$DOCKER_CONFIG"
+          }
+          trap cleanup EXIT
+          authfile="$DOCKER_CONFIG/config.json"
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
           digest_of() {
-            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
           }
-          source="$repository@$digest"
-          config=$(docker buildx imagetools inspect "$source" --format '{{json .Image}}')
+          snapshot_image() {
+            local ref="$1" expected="$2" snapshot="$3"
+            mkdir "$snapshot"
+            skopeo copy --authfile "$authfile" --all --preserve-digests "docker://$ref" "dir:$snapshot"
+            printf '%s  %s\n' "${expected#sha256:}" "$snapshot/manifest.json" | sha256sum --check --status
+          }
+          load_image() {
+            skopeo copy "dir:$1" "docker-daemon:$2"
+          }
+          qualified_snapshot="$DOCKER_CONFIG/qualified"
+          snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"
+          load_image "$qualified_snapshot" "$candidate_local"
+          config=$(docker image inspect "$candidate_local" --format '{{json .Config}}')
           jq -e --arg sha "$tag_sha" --arg repo "https://github.com/$GITHUB_REPOSITORY" '
-            .config.Labels["org.opencontainers.image.revision"] == $sha and
-            .config.Labels["org.opencontainers.image.source"] == $repo
+            .Labels["org.opencontainers.image.revision"] == $sha &&
+            .Labels["org.opencontainers.image.source"] == $repo
           ' <<<"$config" >/dev/null
 
-          python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$digest"
+          prior=$(python3 scripts/runtime_baseline.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$digest")
+          previous_tag=
+          previous_revision=
+          if [[ "$prior" != null ]]; then
+            previous_tag=$(jq -er '.version' <<< "$prior")
+            previous_revision=$(jq -er '.revision' <<< "$prior")
+            previous_digest=$(jq -er '.digest' <<< "$prior")
+            [[ "$previous_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            [[ "$previous_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            previous_snapshot="$DOCKER_CONFIG/previous"
+            previous_local="owner-qualification:previous-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            snapshot_image "$repository:$previous_tag" "$previous_digest" "$previous_snapshot"
+            load_image "$previous_snapshot" "$previous_local"
+          fi
+          python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$candidate_local" \
+            "$previous_tag" "$previous_revision" "$previous_local"
+
           target="$repository:$VERSION"
           if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
             test "$(digest_of "$target")" = "$digest"
           elif [[ "$(cat "$DOCKER_CONFIG/lookup.err")" == "no such manifest: $target" ||
                     "$(cat "$DOCKER_CONFIG/lookup.err")" == "manifest unknown" ]]; then
-            docker buildx imagetools create --prefer-index=false --tag "$target" "$source"
+            skopeo copy --authfile "$authfile" --all --preserve-digests \
+              "dir:$qualified_snapshot" "docker://$target"
           else
             cat "$DOCKER_CONFIG/lookup.err" >&2
             exit 1

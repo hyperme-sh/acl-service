@@ -13,4 +13,7 @@ only be retried with the same qualified image.
 
 Consumers admit published version tags in their own release workflows.
 
+The publisher selects the retained image by the qualification run's tag,
+verifies its recorded manifest digest, and promotes the verified snapshot.
+
 See [Releasing](releasing.md) for deployment channels and publication authority.

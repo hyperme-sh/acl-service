@@ -31,6 +31,14 @@ class StableBaselineTest(unittest.TestCase):
         self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))
 
 
+    def test_stable_publication_uses_the_verified_tag_snapshot(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/publish-stable-runtime.yml").read_text()
+        assert 'snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"' in workflow
+        assert '"dir:$qualified_snapshot" "docker://$target"' in workflow
+        assert 'sha256sum --check --status' in workflow
+        assert '$repository@$' not in workflow
+
 if __name__ == "__main__":
     unittest.main()
 
