@@ -51,9 +51,11 @@ def test_patch_rejects_changed_raw_request_handler(monkeypatch):
     handler = "acl_service/interfaces/api/contact_routes.py"
     assert handler in candidate["packaged_file_sha256"]
     candidate["packaged_file_sha256"][handler] = "f" * 64
+    fields = ('packaged_file_sha256', 'requires_dist', 'requires_python')
+    previous_installed = {key: previous[key] for key in fields}
+    candidate_installed = {key: candidate[key] for key in fields}
+    compatibility.verify_package_contract(previous, previous_installed)
     with unittest.TestCase().assertRaisesRegex(ValueError, "accepted ACL package contract"):
-        compatibility.compare_patch_contract(previous, candidate, previous["packaged_file_sha256"],
-                                             candidate["packaged_file_sha256"])
+        compatibility.compare_patch_contract(previous_installed, candidate_installed)
     with unittest.TestCase().assertRaisesRegex(ValueError, "qualified runtime"):
-        compatibility.compare_patch_contract(previous, previous, previous["packaged_file_sha256"],
-                                             candidate["packaged_file_sha256"])
+        compatibility.verify_package_contract(previous, candidate_installed)

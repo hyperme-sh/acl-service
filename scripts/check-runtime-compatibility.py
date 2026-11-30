@@ -103,11 +103,13 @@ from acl_service.app import app
 result = {"openapi": app.openapi()}
 if sys.argv[1] == "package":
     distribution = importlib.metadata.distribution("acl-service")
-    result["packaged_file_sha256"] = {
+    result["package"] = {"packaged_file_sha256": {
         str(path): hashlib.sha256(path.locate().read_bytes()).hexdigest()
         for path in distribution.files
         if path.parts[0] == "acl_service" and path.suffix != ".pyc"
-    }
+    }}
+    result["package"]["requires_dist"] = sorted(distribution.metadata.get_all("Requires-Dist", []))
+    result["package"]["requires_python"] = distribution.metadata.get("Requires-Python")
 print(json.dumps(result))
 """
     mode = "package" if include_package else "openapi"
@@ -144,29 +146,31 @@ def package_contract(repository, revision, fetch=github_bytes):
     return json.loads(raw)
 
 
-def compare_patch_contract(previous, candidate, previous_files, candidate_files):
-    require(previous_files == previous["packaged_file_sha256"]
-            and candidate_files == candidate["packaged_file_sha256"],
+def verify_package_contract(declared, installed):
+    fields = ('packaged_file_sha256', 'requires_dist', 'requires_python')
+    require(installed == {field: declared[field] for field in fields},
             "Tagged package contract differs from the qualified runtime")
+
+
+def compare_patch_contract(previous, candidate):
     require(previous == candidate, "Patch changed the accepted ACL package contract")
 
 
 def main(repository, tag, revision, digest):
     previous = baseline(repository, tag, revision, digest)
+    image = f"ghcr.io/{repository}/runtime"
+    candidate_runtime = runtime_contract(f"{image}@{digest}", repository, revision,
+                                         include_package=True)
+    verify_package_contract(package_contract(repository, revision), candidate_runtime["package"])
     if previous is None:
         return
-    image = f"ghcr.io/{repository}/runtime"
+
     patch = version(previous["version"])[:2] == version(tag)[:2]
     previous_runtime = runtime_contract(f"{image}@{previous['digest']}", repository,
                                         previous["revision"], include_package=patch)
-    candidate_runtime = runtime_contract(f"{image}@{digest}", repository,
-                                         revision, include_package=patch)
     compare(previous_runtime["openapi"], candidate_runtime["openapi"], patch=patch)
     if patch:
-        compare_patch_contract(package_contract(repository, previous["revision"]),
-                               package_contract(repository, revision),
-                               previous_runtime["packaged_file_sha256"],
-                               candidate_runtime["packaged_file_sha256"])
+        compare_patch_contract(previous_runtime["package"], candidate_runtime["package"])
 
 
 if __name__ == "__main__":
