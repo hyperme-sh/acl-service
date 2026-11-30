@@ -97,6 +97,7 @@ def runtime_contract(image, repository, revision, *, include_package, run=subpro
 import hashlib
 import importlib.metadata
 import json
+from pathlib import Path
 import sys
 from acl_service.app import app
 
@@ -110,6 +111,12 @@ if sys.argv[1] == "package":
     }}
     result["package"]["requires_dist"] = sorted(distribution.metadata.get_all("Requires-Dist", []))
     result["package"]["requires_python"] = distribution.metadata.get("Requires-Python")
+    admission = Path("/opt/acl-admission")
+    result["admission"] = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in admission.iterdir()
+        if path.is_file() and path.suffix in (".cjs", ".js", ".json", ".mjs", ".py")
+    }
 print(json.dumps(result))
 """
     mode = "package" if include_package else "openapi"
@@ -156,6 +163,11 @@ def compare_patch_contract(previous, candidate):
     require(previous == candidate, "Patch changed the accepted ACL package contract")
 
 
+def compare_admission_contract(previous, candidate):
+    require({"package.json", "package-lock.json"} <= set(previous)
+            and previous == candidate, "Patch changed the installed ACL admission files")
+
+
 def main(repository, tag, revision, digest):
     previous = baseline(repository, tag, revision, digest)
     image = f"ghcr.io/{repository}/runtime"
@@ -171,6 +183,7 @@ def main(repository, tag, revision, digest):
     compare(previous_runtime["openapi"], candidate_runtime["openapi"], patch=patch)
     if patch:
         compare_patch_contract(previous_runtime["package"], candidate_runtime["package"])
+        compare_admission_contract(previous_runtime["admission"], candidate_runtime["admission"])
 
 
 if __name__ == "__main__":

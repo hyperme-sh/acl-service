@@ -59,3 +59,10 @@ def test_patch_rejects_changed_raw_request_handler(monkeypatch):
         compatibility.compare_patch_contract(previous_installed, candidate_installed)
     with unittest.TestCase().assertRaisesRegex(ValueError, "qualified runtime"):
         compatibility.verify_package_contract(previous, candidate_installed)
+
+    admission = {"contact_source.py": "a" * 64, "contact-document.mjs": "b" * 64,
+                 "package.json": "c" * 64, "package-lock.json": "d" * 64}
+    compatibility.compare_admission_contract(admission, admission)
+    changed_admission = dict(admission, **{"contact-document.mjs": "f" * 64})
+    with unittest.TestCase().assertRaisesRegex(ValueError, "installed ACL admission files"):
+        compatibility.compare_admission_contract(admission, changed_admission)
