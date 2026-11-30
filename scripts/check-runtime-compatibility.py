@@ -1,0 +1,128 @@
+"""Compare the qualified owner OCI runtime with its immutable prior API."""
+import json
+import re
+import subprocess
+import sys
+
+from runtime_baseline import baseline, require, version
+
+
+def equal_json(left, right):
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def compatible_openapi(old, new):
+    """Conservative minor gate: only wholly new OpenAPI operations/schemas.
+
+    Existing operations, schemas, auth, servers and all other fields must remain
+    exactly equal. Unknown changes never pass by default.
+    """
+    if equal_json(old, new):
+        return True
+    if not (isinstance(old.get('openapi'), str) and old.get('openapi') == new.get('openapi')):
+        return False
+    # Adding paths/schemas can affect references in an invalid baseline. Reject
+    # any external or unresolved local references before considering additions.
+    def resolve(document, reference):
+        if not isinstance(reference, str) or not reference.startswith('#/') or '%' in reference:
+            raise ValueError('Unsupported reference')
+        target = document
+        for part in reference[2:].split('/'):
+            if re.search(r'~(?:[^01]|$)', part):
+                raise ValueError('Invalid JSON pointer escape')
+            key = part.replace('~1', '/').replace('~0', '~')
+            if isinstance(target, list):
+                if not re.fullmatch(r'0|[1-9][0-9]*', key):
+                    raise ValueError('Invalid array pointer')
+                target = target[int(key)]
+            else:
+                target = target[key]
+        return target
+
+    old_references = set()
+    for document in (old, new):
+        def visit(node):
+            if isinstance(node, dict):
+                # Scope-changing and dynamic references need a semantic resolver.
+                # Never treat them as ordinary document-root JSON pointers.
+                if any(key in node for key in ('$id', '$anchor', '$dynamicRef', '$dynamicAnchor',
+                                                '$recursiveRef', '$recursiveAnchor')):
+                    return False
+                if '$ref' in node:
+                    try:
+                        resolve(document, node['$ref'])
+                    except (KeyError, TypeError, ValueError, IndexError):
+                        return False
+                    if document is old:
+                        old_references.add(node['$ref'])
+                return all(visit(v) for v in node.values())
+            return not isinstance(node, list) or all(visit(v) for v in node)
+        if not visit(document):
+            return False
+    for reference in old_references:
+        try:
+            if not equal_json(resolve(old, reference), resolve(new, reference)):
+                return False
+        except (KeyError, TypeError, ValueError, IndexError):
+            return False
+    # Only additive whole paths and unused new named schemas are admitted.
+    # Changes to existing path objects (even new methods) require deeper review.
+    def overlaps(left, right):
+        a, b = left.strip('/').split('/'), right.strip('/').split('/')
+        return len(a) == len(b) and all(x == y or '{' in x or '{' in y for x, y in zip(a, b))
+    for path in set(new.get('paths', {})) - set(old.get('paths', {})):
+        if any(overlaps(path, prior) for prior in old.get('paths', {})):
+            return False
+    stripped = json.loads(json.dumps(new))
+    for key in set(new.get('paths', {})) - set(old.get('paths', {})):
+        del stripped['paths'][key]
+    old_schemas = old.get('components', {}).get('schemas', {})
+    new_schemas = new.get('components', {}).get('schemas', {})
+    for key in set(new_schemas) - set(old_schemas):
+        del stripped['components']['schemas'][key]
+    return equal_json(stripped, old)
+
+
+def openapi(image, repository, revision, *, run=subprocess.run):
+    run(["docker", "pull", image], check=True, capture_output=True, timeout=180)
+    inspect = run(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image],
+                  check=True, capture_output=True, text=True, timeout=30)
+    labels = json.loads(inspect.stdout)
+    source = labels.get("org.opencontainers.image.source")
+    source_matches = source == f"https://github.com/{repository}"
+    require(source_matches and labels.get("org.opencontainers.image.revision") == revision,
+            "The OCI image does not identify the expected source revision")
+    code = "import json; from acl_service.app import app; print(json.dumps(app.openapi()))"
+    exported = run(["docker", "run", "--rm", "--network", "none", "--read-only",
+                    "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m", "--cap-drop", "ALL",
+                    "--security-opt", "no-new-privileges", "--entrypoint", "python",
+                    image, "-I", "-B", "-c", code], check=True, capture_output=True, text=True, timeout=60)
+    require(len(exported.stdout) <= 4 * 1024 * 1024, "Runtime API document is oversized")
+    return json.loads(exported.stdout)
+
+
+def compare(previous, candidate, patch):
+    for document in (previous, candidate):
+        require(isinstance(document, dict) and isinstance(document.get("openapi"), str)
+                and isinstance(document.get("paths"), dict) and document["paths"]
+                and isinstance(document.get("info"), dict), "Complete OpenAPI export required")
+        document["info"].pop("version", None)
+    if patch:
+        new_paths = candidate["paths"].keys() - previous["paths"].keys()
+        require(all(path.startswith("/api/v1/internal/")
+                    for path in new_paths), "The patch adds a public API operation")
+    require(compatible_openapi(previous, candidate), "The release changes an existing OpenAPI operation or schema")
+
+
+def main(repository, tag, revision, digest):
+    previous = baseline(repository, tag, revision, digest)
+    if previous is None:
+        return
+    image = f"ghcr.io/{repository}/runtime"
+    previous_api = openapi(f"{image}@{previous['digest']}", repository, previous["revision"])
+    candidate_api = openapi(f"{image}@{digest}", repository, revision)
+    compare(previous_api, candidate_api, patch=version(previous["version"])[:2] == version(tag)[:2])
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
