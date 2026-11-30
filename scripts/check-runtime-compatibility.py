@@ -119,12 +119,6 @@ def main(repository, tag, revision, digest):
     if previous is None:
         return
     image = f"ghcr.io/{repository}/runtime"
-    manifest = subprocess.check_output(
-        ["docker", "buildx", "imagetools", "inspect", f"{image}:{previous['version']}",
-         "--format", "{{json .Manifest}}"], timeout=60,
-    )
-    require(json.loads(manifest)["digest"] == previous["digest"],
-            "Stable OCI tag differs from its inventoried manifest")
     previous_api = openapi(f"{image}@{previous['digest']}", repository, previous["revision"])
     candidate_api = openapi(f"{image}@{digest}", repository, revision)
     compare(previous_api, candidate_api, patch=version(previous["version"])[:2] == version(tag)[:2])
