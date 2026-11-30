@@ -43,3 +43,11 @@ def test_publish_checks_identity_and_cleans_local_tag(change):
         assert calls[-1] == ['docker', 'image', 'rm', plan['targets'][0]]
 
 
+
+
+def test_qualification_retains_the_exact_run_tag():
+    revision = "a" * 40
+    tag = f"sha-{revision}-12-2"
+    plan = publication.publication_plan(revision, "sha256:" + "b" * 64, "test", qualified_tag=tag)
+    assert plan["targets"] == [f"ghcr.io/hyperme-sh/acl-service/runtime:{tag}",
+                               "ghcr.io/hyperme-sh/acl-service/runtime:test"]

@@ -9,4 +9,6 @@ Public container publication and the remaining Apache repositories are tracked i
 
 Pull-request and `main` checks still build and test the source, including any clean-source or secret scan already in those jobs, and then discard temporary distribution files. They do not retain or publish package artifacts.
 
-Tag-time version admission, when used, stays in `.github/workflows/release-admission.yml`. That workflow does not publish. The former package release-channel workflow has been removed.
+The owner stable runtime workflow verifies the requested version tag, a successful
+qualification run for that source, and [release compatibility](release-policy.md)
+before publishing the OCI version.

@@ -1,0 +1,80 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+spec = importlib.util.spec_from_file_location(
+    "runtime_baseline", Path(__file__).resolve().parents[1] / "scripts/runtime_baseline.py"
+)
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
+
+
+class StableBaselineTest(unittest.TestCase):
+    def test_retry_uses_prior_stable_release(self):
+        older = {"tag_name": "v0.1.0"}
+        newest = {"tag_name": "v0.1.1"}
+        self.assertEqual(policy.prior_release([newest, older], "v0.1.1"), older)
+        self.assertEqual(policy.prior_release([older, newest], "v0.1.2"), newest)
+
+    def test_release_cannot_roll_back(self):
+        with self.assertRaisesRegex(ValueError, "older than"):
+            policy.prior_release([{"tag_name": "v0.2.0"}], "v0.1.9")
+
+    def test_oci_inventory_does_not_depend_on_github_releases(self):
+        digest = "sha256:" + "a" * 64
+        records = [{"name": digest, "metadata": {"container": {"tags": ["test", "v0.1.1"]}}}]
+        self.assertEqual(policy.stable_images("hyperme-sh/component", lambda _: records),
+                         {"v0.1.1": digest})
+
+    def test_no_baseline_for_first_major_release(self):
+        self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))
+
+
+    def test_stable_publication_uses_the_verified_tag_snapshot(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/publish-stable-runtime.yml").read_text()
+        assert 'snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"' in workflow
+        assert '"dir:$qualified_snapshot" "docker://$target"' in workflow
+        assert 'sha256sum --check --status' in workflow
+        assert '$repository@$' not in workflow
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+def test_patch_rejects_changed_raw_request_handler(monkeypatch):
+    from copy import deepcopy
+    import json
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "runtime_compatibility", root / "scripts/check-runtime-compatibility.py"
+    )
+    compatibility = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compatibility)
+    previous = json.loads((root / "releases/candidate/contract.json").read_text())
+    candidate = deepcopy(previous)
+    handler = "acl_service/interfaces/api/contact_routes.py"
+    assert handler in candidate["packaged_file_sha256"]
+    candidate["packaged_file_sha256"][handler] = "f" * 64
+    fields = ('packaged_file_sha256', 'requires_dist', 'requires_python')
+    previous_installed = {key: previous[key] for key in fields}
+    candidate_installed = {key: candidate[key] for key in fields}
+    compatibility.verify_package_contract(previous, previous_installed)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "accepted ACL package contract"):
+        compatibility.compare_patch_contract(previous_installed, candidate_installed)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "qualified runtime"):
+        compatibility.verify_package_contract(previous, candidate_installed)
+
+    admission = {"contact_source.py": "a" * 64, "contact-document.mjs": "b" * 64,
+                 "package.json": "c" * 64, "package-lock.json": "d" * 64,
+                 "libsociacl.so": "e" * 64}
+    compatibility.compare_admission_contract(admission, admission)
+    changed_admission = dict(admission, **{"contact-document.mjs": "f" * 64})
+    with unittest.TestCase().assertRaisesRegex(ValueError, "installed ACL admission files"):
+        compatibility.compare_admission_contract(admission, changed_admission)
+    changed_native = dict(admission, **{"libsociacl.so": "f" * 64})
+    with unittest.TestCase().assertRaisesRegex(ValueError, "installed ACL admission files"):
+        compatibility.compare_admission_contract(admission, changed_native)

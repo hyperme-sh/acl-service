@@ -11,15 +11,6 @@ on:
         description: Successful main runtime publication run
         required: true
         type: string
-      admission_run:
-        description: Successful release admission run for the version tag, required outside OCI patch admission
-        required: false
-        type: string
-      patch_api_check:
-        description: Check an approved same-line patch against the immutable prior stable OCI API
-        required: false
-        type: boolean
-        default: false
 
 permissions: {}
 concurrency:
@@ -37,36 +28,42 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.patch_api_check
         with:
-          repository: hyperme-sh/spanopticon
-          ref: e7809f68030438dd794533adcd039a29170b7d57
-          path: owner-patch-policy
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Promote the qualified owner image
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           QUALIFICATION_RUN: ${{ inputs.qualification_run }}
-          ADMISSION_RUN: ${{ inputs.admission_run }}
-          PATCH_API_CHECK: ${{ inputs.patch_api_check }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
-          if [[ "$PATCH_API_CHECK" == true ]]; then
-            [[ -z "$ADMISSION_RUN" ]]
-          else
-            [[ "$ADMISSION_RUN" =~ ^[1-9][0-9]*$ ]]
-          fi
           component=${GITHUB_REPOSITORY#*/}
           tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)
           [[ "$tag_sha" =~ ^[a-f0-9]{40}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/contents/releases/candidate/release.json?ref=$tag_sha" --jq .content |
-            base64 -d |
-            jq -e --arg component "$component" --arg version "${VERSION#v}" \
-              '.components[$component].version == $version' >/dev/null
+          declared=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/releases/candidate/release.json?ref=$tag_sha")
+          contract_sha=$(jq -er --arg component "$component" --arg version "${VERSION#v}" '
+            select(.schema_version == 1 and (.components | keys) == [$component])
+            | .components[$component]
+            | select(.version == $version and .contract == "contract.json")
+            | .contract_sha256 | select(test("^[a-f0-9]{64}$"))
+          ' <<< "$declared")
+          actual_contract=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/releases/candidate/contract.json?ref=$tag_sha" | sha256sum)
+          [[ "${actual_contract%% *}" == "$contract_sha" ]]
+
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/version-policy.yml/runs" \
+            -f event=push -f branch="$VERSION" -f head_sha="$tag_sha" --paginate --slurp |
+            jq -e --arg tag "$VERSION" --arg sha "$tag_sha" '
+              [.[].workflow_runs[]
+                | select(.head_branch == $tag and .head_sha == $sha and .event == "push"
+                         and .head_repository.full_name == .repository.full_name)]
+              | max_by(.id) | .conclusion == "success"
+            ' >/dev/null
 
           verify_run() {
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
@@ -76,51 +73,83 @@ jobs:
                 .conclusion == "success")
               '
           }
-          if [[ "$PATCH_API_CHECK" != true ]]; then
-            admission=$(verify_run "$ADMISSION_RUN" push "$VERSION" .github/workflows/release-admission.yml)
-            admission_attempt=$(jq -er .run_attempt <<<"$admission")
-            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$ADMISSION_RUN/attempts/$admission_attempt/jobs?per_page=100" |
-              jq -es 'any(.[].jobs[]; .conclusion == "success" and
-                (.name | endswith(" / Initial release admission") or endswith(" / Release compatibility")))' >/dev/null
-          fi
-          qualified=$(verify_run "$QUALIFICATION_RUN" push main .github/workflows/package.yml)
-          qualification_attempt=$(jq -er .run_attempt <<<"$qualified")
-          job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$qualification_attempt/jobs?per_page=100" |
-            jq -es '[.[].jobs[] | select(.name == "image" and .conclusion == "success" and
-              any(.steps[]; .name == "Publish qualified current main to moving TEST" and .conclusion == "success")) | .id] | select(length == 1) | .[0]')
+          verify_run "$QUALIFICATION_RUN" push main .github/workflows/package.yml >/dev/null
+          producer=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
+            jq -ecs '
+              [.[].jobs[] | select(.name == "image")] | max_by([.run_attempt, .id])
+              | select(.conclusion == "success" and
+                  any(.steps[]; .name == "Publish qualified current main to moving TEST" and .conclusion == "success"))
+            ')
+          qualification_attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0)' <<< "$producer")
+          job=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$producer")
+          qualified_tag="sha-$tag_sha-$QUALIFICATION_RUN-$qualification_attempt"
           log_options=()
           if gh api --help | grep -F -- --allow-escape-sequences >/dev/null; then
             log_options+=(--allow-escape-sequences)
           fi
           digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
-            sed -nE 's/^[^[:space:]]+ test: digest: (sha256:[a-f0-9]{64}) size: [0-9]+\r?$/\1/p' |
+            awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
             sort -u)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/owner-stable-registry.XXXXXX")
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          candidate_local="owner-qualification:current-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          previous_local=
+          cleanup() {
+            docker image rm "$candidate_local" >/dev/null 2>&1 || true
+            [[ -z "$previous_local" ]] || docker image rm "$previous_local" >/dev/null 2>&1 || true
+            rm -rf -- "$DOCKER_CONFIG"
+          }
+          trap cleanup EXIT
+          authfile="$DOCKER_CONFIG/config.json"
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
           digest_of() {
-            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
           }
-          source="$repository@$digest"
-          config=$(docker buildx imagetools inspect "$source" --format '{{json .Image}}')
+          snapshot_image() {
+            local ref="$1" expected="$2" snapshot="$3"
+            mkdir "$snapshot"
+            skopeo copy --authfile "$authfile" --all --preserve-digests "docker://$ref" "dir:$snapshot"
+            printf '%s  %s\n' "${expected#sha256:}" "$snapshot/manifest.json" | sha256sum --check --status
+          }
+          load_image() {
+            skopeo copy "dir:$1" "docker-daemon:$2"
+          }
+          qualified_snapshot="$DOCKER_CONFIG/qualified"
+          snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"
+          load_image "$qualified_snapshot" "$candidate_local"
+          config=$(docker image inspect "$candidate_local" --format '{{json .Config}}')
           jq -e --arg sha "$tag_sha" --arg repo "https://github.com/$GITHUB_REPOSITORY" '
-            .config.Labels["org.opencontainers.image.revision"] == $sha and
-            .config.Labels["org.opencontainers.image.source"] == $repo
+            .Labels["org.opencontainers.image.revision"] == $sha and
+            .Labels["org.opencontainers.image.source"] == $repo
           ' <<<"$config" >/dev/null
 
-          if [[ "$PATCH_API_CHECK" == true ]]; then
-            python3 owner-patch-policy/scripts/owner_runtime_patch.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$digest"
+          prior=$(python3 scripts/runtime_baseline.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$digest")
+          previous_tag=
+          previous_revision=
+          if [[ "$prior" != null ]]; then
+            previous_tag=$(jq -er '.version' <<< "$prior")
+            previous_revision=$(jq -er '.revision' <<< "$prior")
+            previous_digest=$(jq -er '.digest' <<< "$prior")
+            [[ "$previous_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            [[ "$previous_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            previous_snapshot="$DOCKER_CONFIG/previous"
+            previous_local="owner-qualification:previous-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            snapshot_image "$repository:$previous_tag" "$previous_digest" "$previous_snapshot"
+            load_image "$previous_snapshot" "$previous_local"
           fi
+          python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$candidate_local" \
+            "$previous_tag" "$previous_revision" "$previous_local"
+
           target="$repository:$VERSION"
           if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
             test "$(digest_of "$target")" = "$digest"
           elif [[ "$(cat "$DOCKER_CONFIG/lookup.err")" == "no such manifest: $target" ||
                     "$(cat "$DOCKER_CONFIG/lookup.err")" == "manifest unknown" ]]; then
-            docker buildx imagetools create --prefer-index=false --tag "$target" "$source"
+            skopeo copy --authfile "$authfile" --all --preserve-digests \
+              "dir:$qualified_snapshot" "docker://$target"
           else
             cat "$DOCKER_CONFIG/lookup.err" >&2
             exit 1
