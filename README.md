@@ -1524,3 +1524,9 @@ packaged migrator as `acl_migration` with `--owner-schema` and an explicit
 `acl_runtime` role access to the owner tables and scoped capability lookup.
 Configure `ACL_MEMBERSHIP_BACKEND=user-owner` for this deployment. User remains
 the authority for group membership.
+
+## Container image selection
+
+Container builds and CI select images by version or channel tag. CI checks
+Dockerfiles, Compose files, and workflow image declarations for digest selectors.
+A resolved digest may be recorded as provenance.

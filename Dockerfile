@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.88.0-bookworm@sha256:af306cfa71d987911a781c37b59d7d67d934f49684058f96cf72079c3626bfe0 AS epoch-verifier
+FROM rust:1.88.0-bookworm AS epoch-verifier
 WORKDIR /source
 COPY admission/sociacl-native.rev /tmp/sociacl-native.rev
 RUN revision=$(cat /tmp/sociacl-native.rev) \
@@ -24,7 +24,7 @@ COPY src/acl_service/infrastructure/epoch_verifier.py admission/test_epoch_nativ
 WORKDIR /checks
 CMD ["python", "-m", "unittest", "-v", "test_epoch_native"]
 
-FROM node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d AS verifier
+FROM node:24.15.0-bookworm-slim AS verifier
 WORKDIR /opt/acl-admission
 COPY admission/package.json admission/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
