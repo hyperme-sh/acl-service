@@ -173,6 +173,12 @@ keyed by principal with `minSeq`, `headSeq`, and `headId` values as
 previous floor rows. Initialization imports the export and enables both
 sides atomically, and a second initialization is refused.
 
+Each scope retains up to 4,096 distinct principals, with up to 512 ASCII
+bytes per principal. Initialization preserves larger trusted exports and
+sets their initial row count as the limit. A full scope can still advance
+existing floors. A batch that would exceed capacity returns 403 and commits
+no changes.
+
 Floor operations return 503 until the selected scope is initialized. Missing
 tables or diverging floors after an independent restore also make floor
 operations unavailable. Other statement operations continue to work while

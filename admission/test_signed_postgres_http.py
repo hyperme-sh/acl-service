@@ -90,7 +90,7 @@ def test_postgres_forum_commit_and_checkpoint(migrated_sync_url):
         engine.dispose()
 
 
-def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_url):
+def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_url, monkeypatch):
     engine = create_engine(migrated_sync_url)
     stores = []
 
@@ -162,12 +162,29 @@ def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_ur
             initialize_statement_owner_chain_floors(floors.store, 'other', export, expected_count=2)
         with pytest.raises(StoreRejected):
             floors.read('other', ['owner'], guard)
+        monkeypatch.setattr('acl_service.infrastructure.forum_owner_chain_floor.MAX_FLOOR_PRINCIPALS', 2)
         initialize_statement_owner_chain_floors(floors.store, 'other', export, expected_count=1)
         assert floors.read('other', ['owner'], guard) == [first]
         with pytest.raises(StoreRejected):
             initialize_statement_owner_chain_floors(floors.store, 'other', {}, expected_count=0)
         with pytest.raises(HistoryConflict):
             floors.advance('other', [('owner', None, initial[0])], guard)
+        def compete_for_capacity(principal):
+            barrier.wait(timeout=5)
+            try:
+                floors.advance('other', [(principal, None, first)], guard)
+            except AdmissionRejected:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(compete_for_capacity, ['first-new', 'second-new']))
+        assert sorted(outcomes) == [False, True]
+        with pytest.raises(AdmissionRejected, match='capacity'):
+            floors.advance('other', [('owner', first, tip), ('overflow', None, first)], guard)
+        assert floors.read('other', ['owner', 'overflow'], guard) == [first, None]
+        floors.advance('other', [('owner', first, tip)], guard)
+        assert floors.read('other', ['owner'], guard) == [tip]
         assert other_tenant.read('forum', ['owner'], guard) == [None]
         other_tenant.advance('forum', [('owner', None, first)], guard)
         assert floors.read('forum', ['owner'], guard) == [tip]

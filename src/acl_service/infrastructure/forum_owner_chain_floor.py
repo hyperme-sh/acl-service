@@ -2,18 +2,20 @@
 from dataclasses import dataclass
 import re
 
-from acl_service.domain.history_store import HistoryConflict
+from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.keyring_store import StoreRejected
 
 
 MAX_SEQUENCE = 2**53 - 1
+MAX_FLOOR_PRINCIPALS = 4096
 _SCHEMA_SCOPES = (("", "statement_scopes"), ("freshness.", "statement_checkpoints"))
 FLOOR_TABLES = tuple(
     sql
     for prefix, scope_table in _SCHEMA_SCOPES
     for sql in (
         f"CREATE TABLE {prefix}forum_owner_chain_floor_scopes ("
-        f"scope TEXT PRIMARY KEY REFERENCES {prefix}{scope_table}(scope))",
+        f"scope TEXT PRIMARY KEY REFERENCES {prefix}{scope_table}(scope), "
+        "principal_limit BIGINT NOT NULL CHECK(principal_limit > 0))",
         f"CREATE TABLE {prefix}forum_owner_chain_floors ("
         f"scope TEXT NOT NULL REFERENCES {prefix}forum_owner_chain_floor_scopes(scope), "
         "principal TEXT NOT NULL, min_seq BIGINT NOT NULL CHECK(min_seq >= 0), "
@@ -60,11 +62,13 @@ class PostgresForumOwnerChainFloors:
 
     @staticmethod
     def _read(db, scope, principals):
-        if db.execute(
-            "SELECT 1 FROM forum_owner_chain_floor_scopes "
-            "JOIN freshness.forum_owner_chain_floor_scopes USING (scope) WHERE scope=?",
+        limits = db.execute(
+            "SELECT local_scope.principal_limit, checkpoint_scope.principal_limit "
+            "FROM forum_owner_chain_floor_scopes local_scope "
+            "JOIN freshness.forum_owner_chain_floor_scopes checkpoint_scope USING (scope) WHERE scope=?",
             (scope,),
-        ).fetchone() is None:
+        ).fetchone()
+        if limits is None or limits[0] != limits[1]:
             raise StoreRejected()
         query = ("SELECT principal, min_seq, head_seq, head_id FROM {}forum_owner_chain_floors "
                  "WHERE scope=? AND principal=ANY(?)")
@@ -73,12 +77,12 @@ class PostgresForumOwnerChainFloors:
                           for row in db.execute(query.format("freshness."), (scope, principals)))
         if rows != checkpoint:
             raise StoreRejected()
-        return rows
+        return rows, limits[0]
 
     def read(self, scope, principals, cancel):
         with self.store._transaction(write=False, read_snapshot=True, before_commit=cancel) as db:
             cancel()
-            rows = self._read(db, scope, principals)
+            rows, _ = self._read(db, scope, principals)
             return [rows.get(principal) for principal in principals]
 
     def advance(self, scope, changes, cancel):
@@ -86,17 +90,29 @@ class PostgresForumOwnerChainFloors:
         # rewriting the separately maintained identity authority checkpoint.
         with self.store._transaction(write=False, before_commit=cancel) as db:
             cancel()
-            rows = self._read(db, scope, [principal for principal, _, _ in changes])
+            rows, principal_limit = self._read(db, scope, [principal for principal, _, _ in changes])
             pending = []
+            new_principals = 0
             for principal, expected, next_floor in changes:
                 current = rows.get(principal)
                 if current != expected or (current is not None and
                                            (next_floor is None or not current.allows(next_floor))):
                     raise HistoryConflict("owner-chain floor changed")
                 if current != next_floor:
+                    new_principals += current is None
                     pending.append((scope, principal, next_floor.min_seq, next_floor.head_seq, next_floor.head_id))
             if not pending:
                 return
+            if new_principals:
+                counts = [
+                    db.execute(f"SELECT count(*) FROM {prefix}forum_owner_chain_floors WHERE scope=?", (scope,))
+                    .scalar_one()
+                    for prefix, _ in _SCHEMA_SCOPES
+                ]
+                if counts[0] != counts[1]:
+                    raise StoreRejected()
+                if counts[0] + new_principals > principal_limit:
+                    raise AdmissionRejected("owner-chain floor capacity")
             for prefix, _ in _SCHEMA_SCOPES:
                 db.executemany(
                     f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
@@ -128,8 +144,10 @@ def initialize_statement_owner_chain_floors(store, scope, exported_floors, *, ex
     with store._transaction(write=False) as db:
         # A plain INSERT refuses repeated initialization or independent restore
         # of one marker. The graph-scope foreign keys reject unprovisioned scopes.
+        principal_limit = max(MAX_FLOOR_PRINCIPALS, expected_count)
         for prefix, _ in _SCHEMA_SCOPES:
-            db.execute(f"INSERT INTO {prefix}forum_owner_chain_floor_scopes (scope) VALUES (?)", (scope,))
+            db.execute(f"INSERT INTO {prefix}forum_owner_chain_floor_scopes (scope, principal_limit) VALUES (?,?)",
+                       (scope, principal_limit))
             if rows:
                 db.executemany(
                     f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
