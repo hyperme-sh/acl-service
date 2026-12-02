@@ -36,12 +36,45 @@ def checkout(lockfile):
         yield Path(directory) / "src"
 
 
-def run_upgrade(database_url, source):
+def migration_env(database_url, source):
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "PYTHONPATH": str(source),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "DATABASE_URL": database_url,
+    }
+
+
+def run_upgrade(database_url, source, *, chains=("platform", "events")):
+    command = [sys.executable, "-P", "-m", "controlplane_db.migrations", "upgrade"]
+    for chain in chains:
+        command.extend(("--chain", chain))
+    subprocess.run(command, env=migration_env(database_url, source), check=True, timeout=120)
+
+
+def assert_downgrade_refused(engine, source, revision, reason):
+    # Only the isolated migration interpreter imports the owner's Alembic runner.
+    check = """
+import os
+import sys
+from alembic import command
+from sqlalchemy.exc import DBAPIError
+from controlplane_db import migrations
+
+engine = migrations._engine(os.environ["DATABASE_URL"])
+try:
+    with engine.begin() as connection:
+        command.downgrade(migrations._config(migrations._ROOT, "platform", connection), sys.argv[1])
+except DBAPIError as exc:
+    if sys.argv[2] not in str(exc.orig):
+        raise
+else:
+    raise AssertionError("Expected the owner migration to refuse downgrade")
+finally:
+    engine.dispose()
+"""
     subprocess.run(
-        [sys.executable, "-P", "-m", "controlplane_db.migrations", "upgrade",
-         "--chain", "platform", "--chain", "events"],
-        env={"PATH": os.environ.get("PATH", os.defpath),
-             "PYTHONPATH": str(source), "PYTHONDONTWRITEBYTECODE": "1",
-             "DATABASE_URL": database_url},
+        [sys.executable, "-P", "-c", check, revision, reason],
+        env=migration_env(engine.url.render_as_string(hide_password=False), source),
         check=True, timeout=120,
     )

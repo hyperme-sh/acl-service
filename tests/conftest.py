@@ -51,9 +51,14 @@ def postgres_sync_url(postgres_container: PostgresContainer) -> str:
 
 
 @pytest.fixture(scope="session")
-def migrated_sync_url(postgres_sync_url: str) -> str:
+def db_owner_source():
     with schema["checkout"](Path(__file__).resolve().parents[1] / "uv.lock") as source:
-        schema["run_upgrade"](postgres_sync_url, source)
+        yield source
+
+
+@pytest.fixture(scope="session")
+def migrated_sync_url(postgres_sync_url: str, db_owner_source) -> str:
+    schema["run_upgrade"](postgres_sync_url, db_owner_source)
     from acl_service.migrate import install
     engine=create_engine(postgres_sync_url)
     try:install(engine)

@@ -10,6 +10,7 @@ from acl_service.infrastructure.witness_checkpoint_replay import sign_refresh_on
 from acl_service.infrastructure.checkpoint_replay_repo import PostgresCheckpointReplayStore
 from acl_service.infrastructure.witness_checkpoint_authorization import RefreshEnrollment
 from acl_service.infrastructure.witness_signer import WitnessRejected
+from db_schema import assert_downgrade_refused
 from test_witness_checkpoint_authorization import ENROLLMENT, BODY, HEADER, NOW
 from test_witness_checkpoint_continuity import pinned  # noqa: F401
 from test_witness_checkpoint import ready, engine, state_engine, state_url, verify_response  # noqa: F401
@@ -91,16 +92,13 @@ def test_database_only_retains_commitment_and_time(pinned, ready, replay):
     assert len(row['request_hash']) == 64 and row['consumed_at'] == NOW
 
 
-def test_downgrade_cannot_erase_consumed_challenge(pinned, ready, replay):
-    from pathlib import Path
-    from alembic import command
-    from sqlalchemy.exc import DBAPIError
-    from controlplane_db import migrations
+def test_downgrade_cannot_erase_consumed_challenge(pinned, ready, replay, db_owner_source):
     _, config, _ = pinned
     issue(ready, config, replay)
-    root = Path(migrations.__file__).with_name('migration_chains')
-    with pytest.raises(DBAPIError, match='cannot discard checkpoint replay history'), replay.begin() as db:
-        command.downgrade(migrations._config(root, 'platform', db), 'platform_0056_witness_policy')
+    assert_downgrade_refused(
+        replay, db_owner_source, "platform_0056_witness_policy",
+        "cannot discard checkpoint replay history",
+    )
     with pytest.raises(WitnessRejected): issue(ready, config, replay)
 
 

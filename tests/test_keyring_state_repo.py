@@ -9,7 +9,7 @@ from acl_service.infrastructure.keyring_state_repo import (
     MAX_GENERATION, StoreRejected, compare_and_swap_verified as cas,
     observe_verified_head, read_state,
 )
-from controlplane_db import migrations
+from db_schema import assert_downgrade_refused, run_upgrade
 
 P = "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
 
@@ -22,14 +22,14 @@ def state_url(require_docker):
 
 
 @pytest.fixture
-def state_engine(state_url):
+def state_engine(state_url, db_owner_source):
     engine = create_engine(state_url)
     with engine.begin() as db:
         db.execute(text("""DO $$ BEGIN CREATE ROLE controlplane;
             EXCEPTION WHEN duplicate_object THEN NULL; END $$"""))
         db.execute(text("""DO $$ BEGIN CREATE ROLE controlplane_app NOBYPASSRLS;
             EXCEPTION WHEN duplicate_object THEN NULL; END $$"""))
-    migrations.upgrade(state_url, chains=["platform"])
+    run_upgrade(state_url, db_owner_source, chains=("platform",))
     with engine.begin() as db:
         db.execute(text("TRUNCATE sociacl_keyring_state"))
     yield engine
@@ -122,7 +122,7 @@ def test_both_stores_share_lock_without_lost_updates(state_engine):
     assert (state.head_floor, state.recovery_generation, state.wrap_generation) == (2, 1, 1)
 
 
-def test_committed_state_survives_database_restart(require_docker):
+def test_committed_state_survives_database_restart(require_docker, db_owner_source):
     from acl_service.infrastructure.witness_policy_repo import install_verified_policy, read_policy
     from acl_service.infrastructure.witness_signer import WitnessKey, WitnessRejected
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -134,7 +134,7 @@ def test_committed_state_survives_database_restart(require_docker):
         engine = create_engine(pg.get_connection_url())
         with engine.begin() as db:
             db.execute(text("CREATE ROLE controlplane; CREATE ROLE controlplane_app NOBYPASSRLS"))
-        migrations.upgrade(str(engine.url.render_as_string(hide_password=False)), chains=["platform"])
+        run_upgrade(engine.url.render_as_string(hide_password=False), db_owner_source, chains=("platform",))
         before = cas(engine, P, head=7, kind="recovery", expected_generation=0, payload=b"durable")
         retired = WitnessKey("restart-test", 1000, 2000, ec.derive_private_key(7, ec.SECP256R1()).public_key())
         install_verified_policy(engine, 1, [retired])
@@ -161,14 +161,11 @@ def test_committed_state_survives_database_restart(require_docker):
             engine.dispose()
 
 
-def test_migration_refuses_downgrade_with_even_empty_state(state_engine):
-    from pathlib import Path
-    from alembic import command
-    from sqlalchemy.exc import DBAPIError
+def test_migration_refuses_downgrade_with_even_empty_state(state_engine, db_owner_source):
     observe_verified_head(state_engine, P, 4)
-    root = Path(migrations.__file__).with_name("migration_chains")
-    with pytest.raises(DBAPIError, match="cannot discard SociACL"), state_engine.begin() as db:
-        command.downgrade(migrations._config(root, "platform", db), "platform_0054_subject_scope")
+    assert_downgrade_refused(
+        state_engine, db_owner_source, "platform_0054_subject_scope", "cannot discard SociACL",
+    )
     assert read_state(state_engine, P).head_floor == 4
 
 
