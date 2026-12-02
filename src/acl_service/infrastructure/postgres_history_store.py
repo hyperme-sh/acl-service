@@ -52,7 +52,7 @@ class PostgresHistoryStore(RelationalHistoryStore):
     provisioned_statements = True
 
     def __init__(self, url, *, history_schema, checkpoint_schema, tenant, source, active_media_index=False,
-                 read_snapshot=False, statements=False):
+                 read_snapshot=False, statements=False, migration_engine=None):
         if type(active_media_index) is not bool:raise ValueError('invalid media index mode')
         if type(statements) is not bool or (statements and active_media_index):
             raise ValueError('invalid statement source mode')
@@ -64,9 +64,11 @@ class PostgresHistoryStore(RelationalHistoryStore):
         self.tenant, self.source = str(UUID(tenant)), str(UUID(source))
         if self.tenant != tenant or self.source != source or not UUID(tenant).int or not UUID(source).int:
             raise ValueError('canonical source and tenant required')
-        self.engine = create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 3})
+        self._owns_engine = migration_engine is None
+        self.engine = (create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 3})
+                       if self._owns_engine else migration_engine)
         if self.engine.dialect.name != 'postgresql':
-            self.engine.dispose()
+            self.close()
             raise ValueError('PostgreSQL required')
         try:
             with self._transaction(write=False, read_snapshot=read_snapshot) as db:
@@ -79,11 +81,12 @@ class PostgresHistoryStore(RelationalHistoryStore):
                 if db.execute('SELECT tenant FROM statement_tenant WHERE id=1').fetchone() != (tenant,):
                     raise StoreRejected()
         except BaseException:
-            self.engine.dispose()
+            self.close()
             raise
 
     def close(self):
-        self.engine.dispose()
+        if self._owns_engine:
+            self.engine.dispose()
 
     def enroll_first_media_owner(self, principal, genesis, *, before_commit, allow_exact_retry=False,
                                  contacts_principal=None):

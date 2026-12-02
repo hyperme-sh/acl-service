@@ -62,7 +62,7 @@ class BindingSettingsTests(unittest.TestCase):
                                                      side_effect=lambda path: io.BytesIO(encode([postgres]))):
             binding = load_statement_bindings({CONFIG_NAME: '/private/config.json'}, source_factory=lambda row: source)
             self.assertIs(binding[(UUID(TENANT), 's3rch-service', 'forum')].source, source)
-            source.check_scope.assert_called_once_with('forum', forum=None)
+            source.check_scope.assert_called_once_with('forum', forum=None, rotation_mode='witnessed')
             source.store.close.assert_not_called()
             source.check_scope.side_effect = ValueError('private checkpoint detail')
             with self.assertRaisesRegex(RuntimeError, '^Invalid statement source binding configuration$'):

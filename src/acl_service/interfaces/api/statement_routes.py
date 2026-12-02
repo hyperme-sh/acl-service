@@ -11,7 +11,11 @@ from fastapi.responses import JSONResponse
 from auth_service.schemas import AuthMeResponse
 from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
+from acl_service.domain.keyring_store import StoreRejected
 from acl_service.infrastructure.forum_commit import REQUEST_SECONDS
+from acl_service.infrastructure.forum_owner_chain_floor import (
+    OwnerChainFloor, PostgresForumOwnerChainFloors, valid_floor_principal,
+)
 from acl_service.interfaces.api.signed_store_routes import _unique_fields, _invalid_constant
 
 router = APIRouter(prefix="/acl/sociacl/statements", tags=["SociACL"])
@@ -28,6 +32,7 @@ class StatementBinding:
     scope: str
     source: Source
     forum_commit: Callable[[dict], Awaitable[None]] | None = None
+    owner_chain_floors: PostgresForumOwnerChainFloors | None = None
 
 NATIVE_VAULT_SCOPE = "s3rch-native-vault"
 NATIVE_VAULT_READ = "acl:vault:statements:read"
@@ -37,6 +42,37 @@ async def statement_operation(scope: str, operation: str, request: Request,
     tenant: UUID = Depends(require_matched_tenant), user: AuthMeResponse = Depends(get_current_user)):
     return await graph_operation(scope, operation, request, tenant, user,
                                  namespace="statement", permission_prefix="acl:statements:")
+
+
+def _floor_request(body, *, advance, batch):
+    if batch:
+        key = "changes" if advance else "principals"
+        if not isinstance(body, dict) or set(body) != {key}:
+            raise ValueError()
+        items = body[key]
+        if not isinstance(items, list) or not 1 <= len(items) <= 128:
+            raise ValueError()
+    else:
+        items = [body]
+    payload, principals = [], set()
+    for item in items:
+        if advance or not batch:
+            keys = {"principal", "expectedPrev", "next"} if advance else {"principal"}
+            if not isinstance(item, dict) or set(item) != keys:
+                raise ValueError()
+            principal = item["principal"]
+        else:
+            principal = item
+        if not valid_floor_principal(principal) or principal in principals:
+            raise ValueError()
+        principals.add(principal)
+        if advance:
+            previous = None if item["expectedPrev"] is None else OwnerChainFloor.parse(item["expectedPrev"])
+            next_floor = None if batch and item["next"] is None else OwnerChainFloor.parse(item["next"])
+            payload.append((principal, previous, next_floor))
+        else:
+            payload.append(principal)
+    return payload
 
 
 async def graph_operation(scope, operation, request, tenant, user, *, namespace, permission_prefix):
@@ -49,12 +85,19 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     forum_update = namespace == "statement" and operation == "forum-update"
     if forum_update and binding.forum_commit is None:
         raise HTTPException(503, "Forum commit authority unavailable")
-    if operation not in ("snapshot", "append") and not forum_update: raise HTTPException(404, "Unknown operation")
-    permission = permission_prefix + ("read" if operation == "snapshot" else "write")
+    floor_read = namespace == "statement" and operation in ("owner-chain-floor-read", "owner-chain-floors-read")
+    floor_advance = namespace == "statement" and operation in ("owner-chain-floor-advance", "owner-chain-floors-advance")
+    floor_batch = (floor_read or floor_advance) and operation.startswith("owner-chain-floors-")
+    floor_operation = floor_read or floor_advance
+    if operation not in ("snapshot", "append") and not (forum_update or floor_operation):
+        raise HTTPException(404, "Unknown operation")
+    permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
     vault_reader = (namespace == "statement" and scope == NATIVE_VAULT_SCOPE
                     and operation == "snapshot" and NATIVE_VAULT_READ in user.scopes)
     if permission not in user.scopes and not vault_reader:
         raise HTTPException(403, "Statement scope required")
+    if floor_operation and binding.owner_chain_floors is None:
+        raise HTTPException(503, "Owner-chain floor unavailable")
     if not request.app.state.rate_limiter.allow(tenant, user.sub): raise HTTPException(429, "Rate limit exceeded")
     slots = getattr(request.app.state, namespace + "_slots")
     if slots.locked(): raise HTTPException(429, "Statement source busy")
@@ -68,19 +111,34 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             if request.headers.get("content-type", "").split(";")[0] != "application/json" or request.headers.get("content-encoding", "identity") != "identity":
                 raise HTTPException(415, "Expected uncompressed JSON")
             data = bytearray()
+            if floor_operation:
+                limit = 192 * 1024 if floor_batch else 2048
+            else:
+                limit = 104000 if forum_update else 70000
             async for chunk in request.stream():
-                if len(data) + len(chunk) > (104000 if forum_update else 70000): raise HTTPException(413, "Request too large")
+                if len(data) + len(chunk) > limit: raise HTTPException(413, "Request too large")
                 data.extend(chunk)
             try:
                 body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
-                keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
-                if forum_update:
-                    keys.add("update")
-                if not isinstance(body, dict) or set(body) != keys or type(body["evaluatedAt"]) is not int:
-                    raise ValueError()
-                json.dumps(body, allow_nan=False)
+                if floor_operation:
+                    payload = _floor_request(body, advance=floor_advance, batch=floor_batch)
+                else:
+                    keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
+                    if forum_update:
+                        keys.add("update")
+                    if not isinstance(body, dict) or set(body) != keys or type(body["evaluatedAt"]) is not int:
+                        raise ValueError()
+                    json.dumps(body, allow_nan=False)
             except (ValueError, RecursionError) as exc: raise HTTPException(400, "Invalid request") from exc
-            if operation == "snapshot":
+            if floor_read:
+                work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.read, scope, payload, guard))
+                floors = [floor.to_json() if floor is not None else None for floor in await asyncio.shield(work)]
+                result = {"initialized": True, **({"floors": floors} if floor_batch else {"floor": floors[0]})}
+            elif floor_advance:
+                work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.advance, scope, payload, guard))
+                await asyncio.shield(work)
+                result = {"ok": True}
+            elif operation == "snapshot":
                 work = asyncio.create_task(asyncio.to_thread(binding.source.read, scope, body["evaluatedAt"], guard))
                 result = await asyncio.shield(work)
             elif forum_update:
@@ -106,6 +164,10 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
     except HistoryConflict as exc: raise HTTPException(409, "Statement source changed") from exc
     except AdmissionRejected as exc: raise HTTPException(403, "Statement source rejected") from exc
+    except StoreRejected as exc:
+        if not floor_operation:
+            raise
+        raise HTTPException(503, "Owner-chain floor unavailable") from exc
     except TimeoutError as exc: raise HTTPException(503, "Statement source timed out") from exc
     finally:
         stopped.set()

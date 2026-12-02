@@ -39,6 +39,7 @@ def test_loads_only_exact_bindings_and_reuses_source(configured):
     bindings = load_statement_bindings({CONFIG_NAME: str(config)}, source_factory=factory)
     assert set(bindings) == {(UUID(TENANT), subject, 'forum') for subject in ('service-one', 'service-two')}
     assert len(calls) == 1
+    assert all(binding.owner_chain_floors is None for binding in bindings.values())
     assert bindings[(UUID(TENANT), 'service-one', 'forum')].source is bindings[(UUID(TENANT), 'service-two', 'forum')].source
 
 
@@ -76,3 +77,19 @@ def test_application_factory_uses_configured_bindings(monkeypatch):
     monkeypatch.setattr('acl_service.infrastructure.statement_bindings.load_statement_bindings', lambda: configured)
     assert dict(create_app().state.statement_bindings) == configured
     assert dict(create_app(statement_bindings={}).state.statement_bindings) == {}
+
+
+def test_postgres_binding_uses_its_protected_source_for_owner_chain_floors(configured):
+    config, _, _, _ = configured
+    config.write_text(json.dumps({'version': 1, 'bindings': [
+        dict(tenant=TENANT, subject='service', scope='forum', postgresFile=str(config.parent / 'postgres.json'),
+             rotationMode='owner-chain'),
+    ]}))
+    scope_checks = []
+    store = object()
+    source = SimpleNamespace(tenant=TENANT, production_ready=True, store=store,
+                             check_scope=lambda scope, **kwargs: scope_checks.append((scope, kwargs)))
+    bindings = load_statement_bindings({CONFIG_NAME: str(config)}, source_factory=lambda _: source)
+    binding = bindings[(UUID(TENANT), 'service', 'forum')]
+    assert scope_checks == [('forum', {'forum': None, 'rotation_mode': 'owner-chain'})]
+    assert binding.owner_chain_floors.store is store

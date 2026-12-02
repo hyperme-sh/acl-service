@@ -23,6 +23,8 @@ class BindingSettings:
     freshness: Path | None
     forum_commit: tuple[str, str, Path] | None = None
     postgres_file: Path | None = None
+    initialize_empty_floor: bool = False
+    rotation_mode: str = 'witnessed'
 
 
 def _unique(pairs):
@@ -54,7 +56,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
             raise ValueError('invalid binding')
-        storage = set(row) - required - {'forumCommit'}
+        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode'}
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
         if not isinstance(row['tenant'], str):
@@ -67,6 +69,12 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                 or not isinstance(scope, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', scope)):
             raise ValueError('invalid binding identity')
         postgres_file = _path(row['postgresFile']) if 'postgresFile' in row else None
+        initialize_empty = row.get('initializeEmptyFloor', False)
+        if type(initialize_empty) is not bool or (initialize_empty and postgres_file is None):
+            raise ValueError('empty floor initialization requires a PostgreSQL binding')
+        rotation_mode = row.get('rotationMode', 'witnessed')
+        if rotation_mode not in ('witnessed', 'owner-chain') or (rotation_mode == 'owner-chain' and postgres_file is None):
+            raise ValueError('owner-chain mode requires a PostgreSQL binding')
         history = _path(row['historyFile']) if postgres_file is None else None
         freshness = _path(row['freshnessFile']) if postgres_file is None else None
         key = (tenant, subject, scope)
@@ -86,7 +94,8 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                     or not isinstance(data['forumId'], str) or not re.fullmatch(r'[!-~]{1,256}', data['forumId'])):
                 raise ValueError('invalid forum commit binding')
             commit = (data['origin'], data['forumId'], _path(data['credentialFile']))
-        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file))
+        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file,
+                                      initialize_empty, rotation_mode))
     return tuple(result)
 
 
@@ -179,6 +188,7 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 _provisioned(binding)
         from acl_service.interfaces.api.statement_routes import StatementBinding
         from acl_service.infrastructure.forum_commit import plane_forum_commit
+        from acl_service.infrastructure.forum_owner_chain_floor import PostgresForumOwnerChainFloors
         result = {}
         for binding in settings:
             key = (binding.tenant, binding.history, binding.freshness, binding.postgres_file)
@@ -189,7 +199,7 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 raise ValueError('protected source required')
             if binding.postgres_file is not None:
                 forum = binding.forum_commit[1] if binding.forum_commit is not None else None
-                source.check_scope(binding.scope, forum=forum)
+                source.check_scope(binding.scope, forum=forum, rotation_mode=binding.rotation_mode)
             forum_commit = None
             if binding.forum_commit is not None:
                 origin, forum, path = binding.forum_commit
@@ -197,7 +207,9 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                     secret = stream.read(128).decode('ascii').strip()
                 forum_commit = plane_forum_commit(origin, binding.tenant, forum, secret)
             result[(binding.tenant, binding.subject, binding.scope)] = StatementBinding(
-                binding.scope, source, forum_commit=forum_commit)
+                binding.scope, source, forum_commit=forum_commit,
+                owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
+                if binding.postgres_file is not None else None)
         return result
     except Exception:
         for key, source in sources.items():
