@@ -179,6 +179,7 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 _provisioned(binding)
         from acl_service.interfaces.api.statement_routes import StatementBinding
         from acl_service.infrastructure.forum_commit import plane_forum_commit
+        from acl_service.infrastructure.forum_owner_chain_floor import PostgresForumOwnerChainFloors
         result = {}
         for binding in settings:
             key = (binding.tenant, binding.history, binding.freshness, binding.postgres_file)
@@ -197,7 +198,9 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                     secret = stream.read(128).decode('ascii').strip()
                 forum_commit = plane_forum_commit(origin, binding.tenant, forum, secret)
             result[(binding.tenant, binding.subject, binding.scope)] = StatementBinding(
-                binding.scope, source, forum_commit=forum_commit)
+                binding.scope, source, forum_commit=forum_commit,
+                owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
+                if binding.postgres_file is not None else None)
         return result
     except Exception:
         for key, source in sources.items():

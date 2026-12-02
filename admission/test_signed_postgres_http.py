@@ -3,10 +3,12 @@
 Authentication is substituted at the ASGI dependency; native signatures,
 protected policy parsing, storage, checkpoints and restart reads are real.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import asyncio
 import json
 from pathlib import Path
+from threading import Barrier
 from uuid import UUID, uuid4
 
 import httpx
@@ -19,8 +21,14 @@ from sqlalchemy.exc import ProgrammingError
 from acl_service import deps
 from acl_service.app import create_app
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
+from acl_service.domain.keyring_store import StoreRejected
+from acl_service.infrastructure.forum_owner_chain_floor import (
+    OwnerChainFloor, PostgresForumOwnerChainFloors, initialize_statement_owner_chain_floors,
+)
 from acl_service.infrastructure.postgres_history_store import PostgresHistoryStore
-from acl_service.infrastructure.postgres_media_provision import provision_empty_media_source, provision_empty_statement_source
+from acl_service.infrastructure.postgres_media_provision import (
+    install_statement_owner_chain_floors, provision_empty_media_source, provision_empty_statement_source,
+)
 from acl_service.infrastructure.signed_store_bindings import load_signed_store_bindings
 from api.core import config as api_config
 from auth_service.schemas import AuthMeResponse
@@ -79,6 +87,120 @@ def test_postgres_forum_commit_and_checkpoint(migrated_sync_url):
         with engine.begin() as conn:
             for field in ('history_schema', 'checkpoint_schema'):
                 conn.execute(text(f'DROP SCHEMA IF EXISTS "{spec[field]}" CASCADE'))
+        engine.dispose()
+
+
+def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_url, monkeypatch):
+    engine = create_engine(migrated_sync_url)
+    stores = []
+
+    def new_source(tenant):
+        token = uuid4().hex
+        spec = dict(history_schema='acl_h_' + token, checkpoint_schema='acl_c_' + token,
+                    tenant=tenant, source=str(uuid4()))
+        provision_empty_statement_source(migrated_sync_url, **spec)
+        store = PostgresHistoryStore(migrated_sync_url, **spec, statements=True)
+        stores.append((store, spec))
+        store.enroll('owner', b'fixture')
+        graph = StatementSource(store, tenant, clock=lambda: 100, verifier=lambda *args: {})
+        for scope in ('forum', 'other'):
+            graph.provision(scope, 'fixture-forum', {}, 200, exclusive_grant=lambda *args: True)
+        return PostgresForumOwnerChainFloors(store), spec
+
+    def guard():
+        pass
+
+    try:
+        floors, spec = new_source(str(uuid4()))
+        other_tenant, _ = new_source(str(uuid4()))
+        # Emulate an older statement schema and install the paired tables in place.
+        with engine.begin() as conn:
+            for key in ('history_schema', 'checkpoint_schema'):
+                conn.exec_driver_sql(f'DROP TABLE "{spec[key]}".forum_owner_chain_floors')
+                conn.exec_driver_sql(f'DROP TABLE "{spec[key]}".forum_owner_chain_floor_scopes')
+        with pytest.raises(StoreRejected):
+            floors.read('forum', ['owner'], guard)
+        install_statement_owner_chain_floors(migrated_sync_url, **spec)
+        with pytest.raises(StoreRejected):
+            install_statement_owner_chain_floors(migrated_sync_url, **spec)
+
+        barrier = Barrier(2)
+        initial = [OwnerChainFloor(1, 1, 'a' * 64), OwnerChainFloor(1, 1, 'b' * 64)]
+
+        def compete(expected, candidates):
+            def submit(candidate):
+                barrier.wait(timeout=5)
+                try:
+                    floors.advance('forum', [('owner', expected, candidate)], guard)
+                except HistoryConflict:
+                    return None
+                return candidate
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = list(pool.map(submit, candidates))
+            assert outcomes.count(None) == 1
+            return next(outcome for outcome in outcomes if outcome is not None)
+
+        for operation in (lambda: floors.read('forum', ['owner'], guard),
+                          lambda: floors.advance('forum', [('owner', None, initial[0])], guard)):
+            with pytest.raises(StoreRejected):
+                operation()
+        for adapter, scope in ((floors, 'forum'), (other_tenant, 'forum')):
+            initialize_statement_owner_chain_floors(adapter.store, scope, {}, expected_count=0)
+        assert floors.read('forum', ['owner'], guard) == [None]
+        first = compete(None, initial)
+        tip = compete(first, [OwnerChainFloor(1, 2, 'c' * 64), OwnerChainFloor(1, 2, 'd' * 64)])
+        assert floors.read('forum', ['owner', 'missing'], guard) == [tip, None]
+        floors.advance('forum', [('owner', tip, tip), ('missing', None, None)], guard)
+        for regression in (first, OwnerChainFloor(0, 3, 'e' * 64),
+                           OwnerChainFloor(1, 2, 'f' * 64), None):
+            with pytest.raises(HistoryConflict):
+                floors.advance('forum', [('missing', None, first), ('owner', tip, regression)], guard)
+        assert floors.read('forum', ['missing', 'owner'], guard) == [None, tip]
+        export = {'owner': first.to_json()}
+        with pytest.raises(ValueError, match='incomplete'):
+            initialize_statement_owner_chain_floors(floors.store, 'other', export, expected_count=2)
+        with pytest.raises(StoreRejected):
+            floors.read('other', ['owner'], guard)
+        monkeypatch.setattr('acl_service.infrastructure.forum_owner_chain_floor.MAX_FLOOR_PRINCIPALS', 2)
+        initialize_statement_owner_chain_floors(floors.store, 'other', export, expected_count=1)
+        assert floors.read('other', ['owner'], guard) == [first]
+        with pytest.raises(StoreRejected):
+            initialize_statement_owner_chain_floors(floors.store, 'other', {}, expected_count=0)
+        with pytest.raises(HistoryConflict):
+            floors.advance('other', [('owner', None, initial[0])], guard)
+        def compete_for_capacity(principal):
+            barrier.wait(timeout=5)
+            try:
+                floors.advance('other', [(principal, None, first)], guard)
+            except AdmissionRejected:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(compete_for_capacity, ['first-new', 'second-new']))
+        assert sorted(outcomes) == [False, True]
+        with pytest.raises(AdmissionRejected, match='capacity'):
+            floors.advance('other', [('owner', first, tip), ('overflow', None, first)], guard)
+        assert floors.read('other', ['owner', 'overflow'], guard) == [first, None]
+        floors.advance('other', [('owner', first, tip)], guard)
+        assert floors.read('other', ['owner'], guard) == [tip]
+        assert other_tenant.read('forum', ['owner'], guard) == [None]
+        other_tenant.advance('forum', [('owner', None, first)], guard)
+        assert floors.read('forum', ['owner'], guard) == [tip]
+
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f'DELETE FROM "{spec["history_schema"]}".forum_owner_chain_floors')
+        with pytest.raises(StoreRejected):
+            floors.read('forum', ['owner'], guard)
+        with pytest.raises(StoreRejected):
+            floors.advance('forum', [('owner', None, first)], guard)
+    finally:
+        for store, spec in stores:
+            store.close()
+            with engine.begin() as conn:
+                for key in ('history_schema', 'checkpoint_schema'):
+                    conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{spec[key]}" CASCADE')
         engine.dispose()
 
 
