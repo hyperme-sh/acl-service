@@ -9,15 +9,15 @@ import tomllib
 import zipfile
 
 
-def pin(requirement):
-    match = re.fullmatch(r'(controlplane-[a-z-]+|operator-ban-store|auth-service|spanopticon-models|spanopticon-tests|hypermesh-ticket|user-service) @ git\+https://github.com/hyperme-sh/([a-z-]+)\.git@([0-9a-f]{40})(#subdirectory=(?:core/user-service/contracts|core/user-service|compatibility))?', requirement)
+def tagged_source(requirement):
+    match = re.fullmatch(r'(controlplane-[a-z-]+|operator-ban-store|auth-service|spanopticon-models|spanopticon-tests|hypermesh-ticket|user-service) @ git\+https://github.com/hyperme-sh/([a-z-]+)\.git@(v[0-9]+\.[0-9]+\.[0-9]+)(#subdirectory=(?:core/user-service/contracts|core/user-service|compatibility))?', requirement)
     if not match:
-        raise ValueError('Unsupported dependency pin')
+        raise ValueError('Unsupported dependency tag')
     name, repo, revision, subdirectory = match.groups()
     if repo != {'operator-ban-store':'user-service','spanopticon-models':'controlplane-models','spanopticon-tests':'controlplane-tests','controlplane-legacy-auth-bridge':'controlplane-identity'}.get(name,name) or subdirectory != {'operator-ban-store':'#subdirectory=core/user-service/contracts','user-service':'#subdirectory=core/user-service','controlplane-legacy-auth-bridge':'#subdirectory=compatibility'}.get(name):
         raise ValueError('Unexpected dependency owner or subdirectory')
     query = subdirectory[1:].replace('/', '%2F') + '&' if subdirectory else ''
-    return name, f'https://github.com/hyperme-sh/{repo}.git?{query}rev={revision}#{revision}'
+    return name, f'https://github.com/hyperme-sh/{repo}.git?{query}rev={revision}'
 
 
 def verify(root):
@@ -32,10 +32,6 @@ def verify(root):
             locked[entry['name']] = entry
     if not locked or len(records) != len(locked) or {r['distribution'] for r in records} != set(locked):
         raise ValueError('Fixture inventory differs from locked dependencies')
-    overrides = dict(pin(r) for r in project.get('tool', {}).get('uv', {}).get('override-dependencies', []))
-    for name, source in overrides.items():
-        if name not in locked or locked[name]['source'] != {'git': source}:
-            raise ValueError('Explicit override differs from locked dependency')
     def references(requirements):
         children = set()
         for requirement in requirements:
@@ -43,13 +39,12 @@ def verify(root):
             base, separator, marker = requirement.partition(' ; ')
             if separator:
                 # This lane admits base requirements only. Explicit private extras
-                # are rejected by pin(), so an extra-only edge is not active.
+                # are rejected by tagged_source(), so an extra-only edge is not active.
                 if not re.fullmatch(r"extra == (['\"])[a-z0-9-]+\1", marker):
                     raise ValueError('Unsupported conditional dependency')
                 continue
-            name, source = pin(base)
-            source = overrides.get(name, source)
-            if name not in locked or locked[name]['source'] != {'git': source}:
+            name, source = tagged_source(base)
+            if name not in locked or locked[name]['source']['git'].partition('#')[0] != source:
                 raise ValueError('Declared dependency differs from locked dependency')
             children.add(name)
         return children
@@ -59,10 +54,7 @@ def verify(root):
         name = record['distribution']; revision = record['dependency_revision']
         if not re.fullmatch('[0-9a-f]{40}', revision) or record['artifact_revision'] != revision:
             raise ValueError('Fixture does not match dependency revision')
-        repo = {'operator-ban-store':'user-service','spanopticon-models':'controlplane-models','spanopticon-tests':'controlplane-tests','controlplane-legacy-auth-bridge':'controlplane-identity'}.get(name,name)
-        suffix = {'operator-ban-store':'#subdirectory=core/user-service/contracts','user-service':'#subdirectory=core/user-service','controlplane-legacy-auth-bridge':'#subdirectory=compatibility'}.get(name, '')
-        _, source = pin(f'{name} @ git+https://github.com/hyperme-sh/{repo}.git@{revision}{suffix}')
-        if locked[name]['source'] != {'git': source} or locked[name]['version'] != record['version']:
+        if locked[name]['source']['git'].partition('#')[2] != revision or locked[name]['version'] != record['version']:
             raise ValueError('Fixture does not match locked dependency')
         filename = record['wheel']
         if Path(filename).name != filename or not filename.endswith('.whl'):
