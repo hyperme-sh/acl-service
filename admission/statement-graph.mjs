@@ -12,7 +12,8 @@ function ownerRotations(accounts, graph) {
   const retained = new Map();
   const collect = envelope => {
     if (envelope?.kind !== 'owner-rotate') return;
-    if (Object.keys(envelope).sort().join() !== 'kind,record,soul') throw Error('bad-envelope');
+    if (Object.keys(envelope).length !== 3 || !Object.hasOwn(envelope, 'record') || !Object.hasOwn(envelope, 'soul'))
+      throw Error('bad-envelope');
     const row = take(parseOwnerRotate(envelope.record));
     if (ownerRotateId(row) !== envelope.soul || !accounts.has(row.principal)) throw Error('bad-owner-rotation');
     const chain = byPrincipal.get(row.principal) ?? [];
