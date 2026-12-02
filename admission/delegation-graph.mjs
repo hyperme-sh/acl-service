@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {resolveOwnerChain, verifyOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 import {ownerRotations} from './statement-graph.mjs';
+import {requireCurrentParentOwner} from './app-object-policy.mjs';
 import {objectPrincipal, parseAgentDelegation, parseAgentRevocation, resolveStoreAccount,
   verifySignedAt, historyState, verifyKeySignature} from 'sociacl-ids';
 
@@ -36,10 +37,9 @@ export function delegationGraph(accounts, contextFor, now, graph) {
   }
   if (rotations) {
     const owner = resolved.get(forumOwner);
-    const ownership = graph.statements.find(row => row.kind === 'object' && row.soul === graph.forum);
-    if (!owner || !ownership || ownership.record.object !== graph.forum || ownership.record.owner !== forumOwner)
-      throw Error('unknown-forum-owner');
-    take(verifyOwnerObjectRecord(ownership.record, owner.ownerHead.rotations, ownerContext));
+    if (!owner) throw Error('unknown-forum-owner');
+    requireCurrentParentOwner(graph.statements.filter(row => row?.soul === graph.forum), graph.forum, forumOwner,
+      row => take(verifyOwnerObjectRecord(row.record, owner.ownerHead.rotations, ownerContext)));
   }
   const parse = envelope => {
     if (!envelope || Object.keys(envelope).sort().join() !== 'kind,record') throw Error('bad-envelope');

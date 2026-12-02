@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {agentDelegationBytes, agentRevocationBytes, parseAgentDelegation, signWithKeyring} from 'sociacl-ids';
+import {signOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {delegationGraph} from './delegation-graph.mjs';
@@ -53,6 +54,12 @@ test('protected forum journal uses current owner authority and retains cancellat
   successor[31] = 2;
   const genesis = Buffer.alloc(32);
   genesis[31] = 1;
+  const previous = signOwnerObjectRecord({object: forum, owner: f.genesis, issuedAt: f.now - 2},
+    genesis, f.genesis);
+  assert.ok(previous.ok);
+  const retiredOwnership = {kind: 'object', soul: forum, record: previous.value};
+  assert.throws(() => run({...graph(), forum, statements: [statements[0], retiredOwnership]}), /missing-parent-owner/);
+  statements.unshift(retiredOwnership);
   const prefix = createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', forum]))
     .digest('hex').slice(0, 32);
   const {sig, ...template} = records.delegations[0].record;
@@ -68,7 +75,7 @@ test('protected forum journal uses current owner authority and retains cancellat
   const source = (rows, candidates) => run({...graph(rows, candidates), forum, statements});
   const appended = source([], [delegation]);
   assert.deepEqual(appended.snapshot.rows, [delegation]);
-  assert.deepEqual(appended.snapshot.history.accounts[0].rotations, [statements[0].record]);
+  assert.deepEqual(appended.snapshot.history.accounts[0].rotations, [statements[1].record]);
   assert.deepEqual(source(appended.snapshot.rows, [revocation]).snapshot.rows, [delegation, revocation]);
   assert.throws(() => source([], [signed({...body, nonce: '0'.repeat(64)})]), /wrong-forum/);
   assert.throws(() => source([], [signed({...body, issuedAt: f.now - 2}, genesis, f.genesis)]),
