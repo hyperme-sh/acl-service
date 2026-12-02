@@ -53,7 +53,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
             or type(value['version']) is not int or value['version'] != 1
             or not isinstance(value['bindings'], list) or not 1 <= len(value['bindings']) <= 64):
         raise ValueError('invalid configuration')
-    result, keys, stores = [], set(), {}
+    result, keys, stores, audiences = [], set(), {}, {}
     for row in value['bindings']:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
@@ -85,6 +85,9 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
             if (origin.scheme != 'https' or not origin.hostname or origin.username or origin.password
                     or audience != 'https://' + origin.netloc or origin.netloc != origin.netloc.lower()):
                 raise ValueError('canonical HTTPS delegation audience required')
+            scope_key = (tenant, postgres_file, scope)
+            if audiences.setdefault(scope_key, audience) != audience:
+                raise ValueError('conflicting forum delegation audiences')
         history = _path(row['historyFile']) if postgres_file is None else None
         freshness = _path(row['freshnessFile']) if postgres_file is None else None
         key = (tenant, subject, scope)
