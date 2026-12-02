@@ -33,6 +33,7 @@ class StatementBinding:
     source: Source
     forum_commit: Callable[[dict], Awaitable[None]] | None = None
     owner_chain_floors: PostgresForumOwnerChainFloors | None = None
+    delegation_source: Source | None = None
 
 NATIVE_VAULT_SCOPE = "s3rch-native-vault"
 NATIVE_VAULT_READ = "acl:vault:statements:read"

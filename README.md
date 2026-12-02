@@ -273,8 +273,15 @@ enrolls identities or creates scopes. Authenticated callers use
 `acl:delegations:read` / `acl:delegations:write` scopes and an exact tenant/subject
 binding. Bodies, timeouts and fences match statement transport, and both routes
 share one two-worker budget. Statement permissions do not grant delegation access.
-The s3r.ch consumer and deployment activation remain separate work under
-FyberLabs/s3r.ch#277.
+For an existing PostgreSQL statement binding with `rotationMode: owner-chain`,
+the database owner can set `delegationAudience` to the canonical HTTPS site
+origin in that binding. This enables the same tenant, subject and forum scope on
+the standard delegation endpoint. The journal shares the protected scope and
+checkpoint with its forum, while delegation records and concurrency fences are
+separate from statement records and fences. Appends require the current forum
+owner's signature and the signed nonce must name that forum. Read and write
+still require the corresponding delegation scopes. Startup validates the
+existing statement scope and creates no new store or grant.
 
 Tenant authorization for the Hypermesh control plane. This service stores
 per-tenant [Casbin](https://casbin.org/) policies and evaluates them over HTTP,

@@ -69,6 +69,17 @@ class BindingSettingsTests(unittest.TestCase):
                 load_statement_bindings({CONFIG_NAME: '/private/config.json'}, source_factory=lambda row: source)
             source.store.close.assert_called_once()
 
+    def test_forum_journal_uses_only_the_explicit_owner_chain_source(self):
+        postgres = dict(tenant=TENANT, subject='s3rch-service', scope='forum',
+                        postgresFile='/private/forum-postgres.json', rotationMode='owner-chain',
+                        delegationAudience='https://test.s3r.ch')
+        self.assertEqual(parse_settings(encode([postgres]))[0].delegation_audience, 'https://test.s3r.ch')
+        for changes in ({'rotationMode': 'witnessed'}, {'delegationAudience': None},
+                        {'delegationAudience': 'https://user@test.s3r.ch'},
+                        {'delegationAudience': 'https://test.s3r.ch/path'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                parse_settings(encode([postgres | changes]))
+
     def test_reject_invalid_envelopes_and_duplicate_json_fields(self):
         for data in [b'{}', b'[]', b'null', b'\xff', b'{',
                      b'{"version":1,"version":1,"bindings":[]}',

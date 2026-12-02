@@ -86,6 +86,31 @@ class DelegationContracts(unittest.TestCase):
         self.path.write_bytes(before)
         with self.assertRaises(AdmissionRejected): self.read()
 
+    def test_forum_source_requires_protected_store_and_uses_separate_fence(self):
+        audience = self.rows['audience']
+        with self.assertRaisesRegex(ValueError, 'protected PostgreSQL'):
+            DelegationSource(self.store, self.tenant, audience=audience)
+
+        # Model the protected PostgreSQL graph layout with the local checkpoint.
+        self.store.tenant = self.tenant
+        self.store.provisioned_statements = True
+        forum = json.loads(subprocess.check_output(['node', 'owner-statement-fixture.mjs']))
+        graph = StatementSource(self.store, self.tenant, clock=lambda: self.now)
+        journal = DelegationSource(self.store, self.tenant, audience=audience, clock=lambda: self.now)
+        with self.assertRaisesRegex(ValueError, 'owner-chain history'):
+            journal.read('agents', self.now)
+        graph.provision('forum', forum['forum'], self.trust, self.now + 120,
+                        exclusive_grant=lambda *a: True, rotation_mode='owner-chain')
+        graph.append('forum', self.now, graph.read('forum', self.now)['fence'], forum['rows'],
+                     statement_only=False)
+        statements = graph.read('forum', self.now)
+        delegates = journal.read('forum', self.now)
+        self.assertEqual(delegates['snapshot']['rows'], [])
+        self.assertEqual(delegates['snapshot']['history'], statements['snapshot']['history'])
+        self.assertNotEqual(delegates['fence'], statements['fence'])
+        with self.assertRaises(HistoryConflict):
+            journal.append('forum', self.now, statements['fence'], self.rows['delegations'][:1])
+
     def test_provision_requires_explicit_grant_and_existing_identity(self):
         with self.assertRaises(AdmissionRejected):
             self.source.provision('other',self.rows['audience'],self.trust,self.now+120,exclusive_grant=lambda *a:False)

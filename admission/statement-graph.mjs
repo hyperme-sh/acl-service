@@ -7,7 +7,7 @@ import {ownerRotateId, parseOwnerRotate, resolveOwnerChain, verifyOwnerObjectRec
   verifyOwnerSeeGrant, verifyOwnerPostGrant} from 'sociacl-ids/owner-chain';
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
 
-function ownerRotations(accounts, graph) {
+export function ownerRotations(accounts, graph) {
   const byPrincipal = new Map();
   const retained = new Map();
   const collect = envelope => {

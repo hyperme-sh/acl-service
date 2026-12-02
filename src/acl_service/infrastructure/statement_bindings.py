@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import sys
+from urllib.parse import urlsplit
 from uuid import UUID
 
 CONFIG_NAME = 'SOCIACL_STATEMENT_BINDINGS_FILE'
@@ -25,6 +26,7 @@ class BindingSettings:
     postgres_file: Path | None = None
     initialize_empty_floor: bool = False
     rotation_mode: str = 'witnessed'
+    delegation_audience: str | None = None
 
 
 def _unique(pairs):
@@ -56,7 +58,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
             raise ValueError('invalid binding')
-        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode'}
+        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode', 'delegationAudience'}
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
         if not isinstance(row['tenant'], str):
@@ -75,6 +77,14 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         rotation_mode = row.get('rotationMode', 'witnessed')
         if rotation_mode not in ('witnessed', 'owner-chain') or (rotation_mode == 'owner-chain' and postgres_file is None):
             raise ValueError('owner-chain mode requires a PostgreSQL binding')
+        audience = row.get('delegationAudience')
+        if 'delegationAudience' in row:
+            if rotation_mode != 'owner-chain' or not isinstance(audience, str) or len(audience) > 2048:
+                raise ValueError('forum delegation requires a PostgreSQL owner-chain binding')
+            origin = urlsplit(audience)
+            if (origin.scheme != 'https' or not origin.hostname or origin.username or origin.password
+                    or audience != 'https://' + origin.netloc or origin.netloc != origin.netloc.lower()):
+                raise ValueError('canonical HTTPS delegation audience required')
         history = _path(row['historyFile']) if postgres_file is None else None
         freshness = _path(row['freshnessFile']) if postgres_file is None else None
         key = (tenant, subject, scope)
@@ -95,7 +105,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                 raise ValueError('invalid forum commit binding')
             commit = (data['origin'], data['forumId'], _path(data['credentialFile']))
         result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file,
-                                      initialize_empty, rotation_mode))
+                                      initialize_empty, rotation_mode, audience))
     return tuple(result)
 
 
@@ -137,9 +147,8 @@ def _provisioned(binding):
             raise ValueError('graph checkpoint is not provisioned')
 
 
-def _source(binding, *, delegations=False):
+def _load_verifiers(*names):
     # Only load the verifier shipped in the image, never a configured module path.
-    names = ('history_admission', 'statement_source') + (('delegation_source',) if delegations else ())
     for name in names:
         path = Path('/opt/acl-admission') / (name + '.py')
         existing = sys.modules.get(name)
@@ -155,6 +164,12 @@ def _source(binding, *, delegations=False):
         except BaseException:
             sys.modules.pop(name, None)
             raise
+
+
+def _source(binding, *, delegations=False):
+    _load_verifiers('history_admission', 'statement_source')
+    if delegations:
+        _load_verifiers('delegation_source')
     source_type = sys.modules['delegation_source'].DelegationSource if delegations else sys.modules['statement_source'].StatementSource
     if binding.postgres_file is None:
         from acl_service.infrastructure.sqlite_history_store import SqliteHistoryStore
@@ -206,8 +221,13 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 with _private_file(path) as stream:
                     secret = stream.read(128).decode('ascii').strip()
                 forum_commit = plane_forum_commit(origin, binding.tenant, forum, secret)
+            delegation_source = None
+            if binding.delegation_audience is not None:
+                _load_verifiers('delegation_source')
+                delegation_source = sys.modules['delegation_source'].DelegationSource(
+                    source.store, str(binding.tenant), audience=binding.delegation_audience)
             result[(binding.tenant, binding.subject, binding.scope)] = StatementBinding(
-                binding.scope, source, forum_commit=forum_commit,
+                binding.scope, source, forum_commit=forum_commit, delegation_source=delegation_source,
                 owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
                 if binding.postgres_file is not None else None)
         return result

@@ -4,6 +4,13 @@ from acl_service.infrastructure.statement_bindings import (
     CONFIG_NAME as STATEMENT_CONFIG, _source, load_statement_bindings,
 )
 
+def forum_delegation_bindings(statements):
+    from acl_service.interfaces.api.statement_routes import StatementBinding
+
+    return {key: StatementBinding(binding.scope, binding.delegation_source)
+            for key, binding in (statements or {}).items() if binding.delegation_source is not None}
+
+
 CONFIG_NAME = 'SOCIACL_DELEGATION_BINDINGS_FILE'
 
 
