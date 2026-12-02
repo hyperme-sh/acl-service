@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import re
+import runpy
 import secrets
 import subprocess
 import uuid
@@ -28,7 +29,6 @@ def main():
     root = Path(__file__).resolve().parents[1]
     mounts = [argument for source, destination in (
         (root / 'tests', '/checks/tests'),
-        (root / 'tests_artifacts', '/checks/tests_artifacts'),
     ) for argument in ('--mount', f'type=bind,src={source},dst={destination},readonly')]
     def docker(*command, timeout=180):
         result = subprocess.run(['docker', *command], text=True,
@@ -37,16 +37,18 @@ def main():
             print(result.stdout, result.stderr)
             result.check_returncode()
         return result.stdout
-    def run_probe(phase):
+    def run_probe(phase, schema_mount=()):
         flags = [argument for name, value in fixture.items() for argument in ('--env', name + '=' + value)]
         print(docker('run', '--rm', '--name', probe, '--network', network,
-                     '--read-only', '--tmpfs', '/tmp', *mounts, *flags,
+                     '--read-only', '--tmpfs', '/tmp', *mounts, *schema_mount, *flags,
                      args.image_id, 'python', '-I', '/checks/tests/runtime_startup_probe.py', phase), end='')
     try:
         docker('network', 'create', '--internal', network)
         docker('run', '--detach', '--name', database, '--network', network,
                '--env', 'POSTGRES_PASSWORD=' + password, 'postgres:16-alpine')
-        run_probe('initialize')
+        schema = runpy.run_path(str(root / 'tests/db_schema.py'))
+        with schema["checkout"](root / 'uv.lock') as source:
+            run_probe('initialize', ('--mount', f'type=bind,src={source},dst=/db-schema,readonly'))
         docker('run', '--detach', '--name', app, '--network', network, '--read-only', '--tmpfs', '/tmp',
                '--env', 'DATABASE_URL=' + url, '--env', 'SERVICE_NAME=acl-service',
                '--env', 'FASTAPI_ENV=production', '--env', 'JWT_SECRET=' + secrets.token_hex(32),

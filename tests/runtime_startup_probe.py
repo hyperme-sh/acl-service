@@ -11,8 +11,6 @@ import uuid
 from sqlalchemy import create_engine, text
 import runpy
 from pathlib import Path
-runpy.run_path(str(Path(__file__).resolve().parents[1] / 'tests/historical_db_fixture.py'))
-from controlplane_db.migrations import upgrade
 from acl_service.migrate import install
 
 URL = os.environ['DATABASE_URL']
@@ -47,7 +45,8 @@ def initialize():
             return False
     eventually(tcp_ready, 'Disposable PostgreSQL TCP readiness failed')
     engine.dispose()
-    upgrade(URL)
+    schema = runpy.run_path(str(Path(__file__).with_name("db_schema.py")))
+    schema["run_upgrade"](URL, "/db-schema")
     engine = create_engine(URL)
     install(engine)
     try:

@@ -49,7 +49,7 @@ uv pip sync --python "$scratch/venv/bin/python" "$scratch/requirements.txt"
 uv pip uninstall --python "$scratch/venv/bin/python" spanopticon-models auth-service controlplane-core controlplane-api controlplane-tenancy controlplane-identity controlplane-db controlplane-events operator-ban-store
 bash scripts/install-qualified.sh "$scratch/venv/bin/python" "$scratch"/dist/*.whl
 cp -R tests_artifacts "$scratch/"
-cp -R tests "$scratch/"
+cp -R tests uv.lock "$scratch/"
 (cd "$scratch" && "$scratch/venv/bin/python" -I -m pytest -c /dev/null -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests --junitxml="$scratch/wheel.xml")
 # Rebuild from the sdist; a checkout must not supply omitted package files.
 uv run --frozen python - "$scratch" <<'PY'
