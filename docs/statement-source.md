@@ -139,7 +139,7 @@ decision rolls back the ACL write.
 ## Forum owner-chain floors
 
 For a bound PostgreSQL source, POST `.../{scope}/owner-chain-floor-read`
-takes `{principal}` and returns `{floor}`. The floor is null when absent or
+takes `{principal}` and returns `{initialized: true, floor}`. The floor is null when absent or
 an object with `minSeq`, `headSeq`, and the lowercase hex `headId`.
 POST `.../{scope}/owner-chain-floor-advance` takes
 `{principal, expectedPrev, next}` and returns `{"ok": true}`. Use null for
@@ -149,7 +149,7 @@ and revalidate the signed chain before trying again.
 
 The batch operations `owner-chain-floors-read` and `owner-chain-floors-advance`
 accept `{principals}` and `{changes}`, respectively, with up to 128 unique
-principals. The read returns `{floors}` in request order. The advance checks
+principals. The read returns `{initialized: true, floors}` in request order. The advance checks
 all predecessors and commits all changes together. In a batch, two nulls
 assert that a floor is still absent. Reads use `acl:statements:read`.
 Advances use `acl:statements:write`. The existing authenticated tenant,
@@ -159,9 +159,21 @@ New PostgreSQL statement sources include the floor tables. For an existing
 source, its schema owner runs `install_statement_owner_chain_floors` from
 `acl_service.infrastructure.postgres_media_provision` against the existing
 history and checkpoint schemas before enabling the consumer. Give the serving
-role SELECT, INSERT and UPDATE on `forum_owner_chain_floors` in both schemas.
-Both sides are updated atomically. A missing table or a mismatch after an
-independent restore makes floor operations unavailable. Other statement
-operations remain compatible while the floor tables are installed. If migrating
-an existing consumer that has retained floor rows, preserve its last accepted
-floors in ACL before switching that consumer to the HTTPS API.
+role SELECT on `forum_owner_chain_floor_scopes` and SELECT, INSERT and UPDATE
+on `forum_owner_chain_floors` in both schemas.
+
+Before the first floor request, initialize the scope once with
+`initialize_statement_owner_chain_floors` from
+`acl_service.infrastructure.forum_owner_chain_floor`. Use a PostgreSQL
+statement store opened with the schema owner role. For an existing consumer,
+stop writes to its old floor store and take the row count and full export in
+one database snapshot. Pass the count as `expected_count` and a dictionary
+keyed by principal with `minSeq`, `headSeq`, and `headId` values as
+`exported_floors`. Use an empty dictionary and zero for a source with no
+previous floor rows. Initialization imports the export and enables both
+sides atomically, and a second initialization is refused.
+
+Floor operations return 503 until the selected scope is initialized. Missing
+tables or diverging floors after an independent restore also make floor
+operations unavailable. Other statement operations continue to work while
+the floor tables are installed and initialized.

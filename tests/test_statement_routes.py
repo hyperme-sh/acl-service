@@ -157,13 +157,13 @@ async def test_owner_chain_floor_transport_uses_statement_identity_and_scope():
         assert (await client.post(advance_path, json={**body, 'next': {**floor.to_json(), 'minSeq': True}})).status_code == 400
         assert not calls
         reply = await client.post(read_path, json={'principal': 'owner'})
-        assert reply.json() == {'floor': floor.to_json()}
+        assert reply.json() == {'initialized': True, 'floor': floor.to_json()}
         assert reply.headers['cache-control'] == 'private, no-store'
-        assert (await client.post(read_path, json={'principal': 'missing'})).json() == {'floor': None}
+        assert (await client.post(read_path, json={'principal': 'missing'})).json() == {'initialized': True, 'floor': None}
         batched = read_path.replace('floor-read', 'floors-read')
         assert (await client.post(batched, json={'principals': ['owner', 'owner']})).status_code == 400
         assert (await client.post(batched, json={'principals': ['missing', 'owner']})).json() == {
-            'floors': [None, floor.to_json()],
+            'initialized': True, 'floors': [None, floor.to_json()],
         }
         assert (await client.post(advance_path, json=body)).status_code == 409
         assert (await client.post(advance_path, json={**body, 'expectedPrev': floor.to_json()})).json() == {'ok': True}

@@ -22,7 +22,9 @@ from acl_service import deps
 from acl_service.app import create_app
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.keyring_store import StoreRejected
-from acl_service.infrastructure.forum_owner_chain_floor import OwnerChainFloor, PostgresForumOwnerChainFloors
+from acl_service.infrastructure.forum_owner_chain_floor import (
+    OwnerChainFloor, PostgresForumOwnerChainFloors, initialize_statement_owner_chain_floors,
+)
 from acl_service.infrastructure.postgres_history_store import PostgresHistoryStore
 from acl_service.infrastructure.postgres_media_provision import (
     install_statement_owner_chain_floors, provision_empty_media_source, provision_empty_statement_source,
@@ -115,6 +117,7 @@ def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_ur
         with engine.begin() as conn:
             for key in ('history_schema', 'checkpoint_schema'):
                 conn.exec_driver_sql(f'DROP TABLE "{spec[key]}".forum_owner_chain_floors')
+                conn.exec_driver_sql(f'DROP TABLE "{spec[key]}".forum_owner_chain_floor_scopes')
         with pytest.raises(StoreRejected):
             floors.read('forum', ['owner'], guard)
         install_statement_owner_chain_floors(migrated_sync_url, **spec)
@@ -138,6 +141,12 @@ def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_ur
             assert outcomes.count(None) == 1
             return next(outcome for outcome in outcomes if outcome is not None)
 
+        for operation in (lambda: floors.read('forum', ['owner'], guard),
+                          lambda: floors.advance('forum', [('owner', None, initial[0])], guard)):
+            with pytest.raises(StoreRejected):
+                operation()
+        for adapter, scope in ((floors, 'forum'), (other_tenant, 'forum')):
+            initialize_statement_owner_chain_floors(adapter.store, scope, {}, expected_count=0)
         assert floors.read('forum', ['owner'], guard) == [None]
         first = compete(None, initial)
         tip = compete(first, [OwnerChainFloor(1, 2, 'c' * 64), OwnerChainFloor(1, 2, 'd' * 64)])
@@ -148,9 +157,18 @@ def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_ur
             with pytest.raises(HistoryConflict):
                 floors.advance('forum', [('missing', None, first), ('owner', tip, regression)], guard)
         assert floors.read('forum', ['missing', 'owner'], guard) == [None, tip]
-        assert floors.read('other', ['owner'], guard) == [None]
+        export = {'owner': first.to_json()}
+        with pytest.raises(ValueError, match='incomplete'):
+            initialize_statement_owner_chain_floors(floors.store, 'other', export, expected_count=2)
+        with pytest.raises(StoreRejected):
+            floors.read('other', ['owner'], guard)
+        initialize_statement_owner_chain_floors(floors.store, 'other', export, expected_count=1)
+        assert floors.read('other', ['owner'], guard) == [first]
+        with pytest.raises(StoreRejected):
+            initialize_statement_owner_chain_floors(floors.store, 'other', {}, expected_count=0)
+        with pytest.raises(HistoryConflict):
+            floors.advance('other', [('owner', None, initial[0])], guard)
         assert other_tenant.read('forum', ['owner'], guard) == [None]
-        floors.advance('other', [('owner', None, first)], guard)
         other_tenant.advance('forum', [('owner', None, first)], guard)
         assert floors.read('forum', ['owner'], guard) == [tip]
 

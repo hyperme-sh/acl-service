@@ -1,7 +1,6 @@
 """Authenticated transport for explicitly provisioned signed graph sources."""
 import asyncio
 import json
-import re
 import threading
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Protocol
@@ -14,7 +13,9 @@ from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.keyring_store import StoreRejected
 from acl_service.infrastructure.forum_commit import REQUEST_SECONDS
-from acl_service.infrastructure.forum_owner_chain_floor import OwnerChainFloor, PostgresForumOwnerChainFloors
+from acl_service.infrastructure.forum_owner_chain_floor import (
+    OwnerChainFloor, PostgresForumOwnerChainFloors, valid_floor_principal,
+)
 from acl_service.interfaces.api.signed_store_routes import _unique_fields, _invalid_constant
 
 router = APIRouter(prefix="/acl/sociacl/statements", tags=["SociACL"])
@@ -62,7 +63,7 @@ def _floor_request(body, *, advance, batch):
             principal = item["principal"]
         else:
             principal = item
-        if not isinstance(principal, str) or not re.fullmatch(r"[!-~]{1,512}", principal) or principal in principals:
+        if not valid_floor_principal(principal) or principal in principals:
             raise ValueError()
         principals.add(principal)
         if advance:
@@ -132,7 +133,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             if floor_read:
                 work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.read, scope, payload, guard))
                 floors = [floor.to_json() if floor is not None else None for floor in await asyncio.shield(work)]
-                result = {"floors": floors} if floor_batch else {"floor": floors[0]}
+                result = {"initialized": True, **({"floors": floors} if floor_batch else {"floor": floors[0]})}
             elif floor_advance:
                 work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.advance, scope, payload, guard))
                 await asyncio.shield(work)

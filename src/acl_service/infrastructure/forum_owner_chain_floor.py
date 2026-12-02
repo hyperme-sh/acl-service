@@ -7,14 +7,24 @@ from acl_service.domain.keyring_store import StoreRejected
 
 
 MAX_SEQUENCE = 2**53 - 1
+_SCHEMA_SCOPES = (("", "statement_scopes"), ("freshness.", "statement_checkpoints"))
 FLOOR_TABLES = tuple(
-    f"CREATE TABLE {prefix}forum_owner_chain_floors ("
-    f"scope TEXT NOT NULL REFERENCES {prefix}{scope_table}(scope), "
-    "principal TEXT NOT NULL, min_seq BIGINT NOT NULL CHECK(min_seq >= 0), "
-    f"head_seq BIGINT NOT NULL CHECK(head_seq BETWEEN min_seq AND {MAX_SEQUENCE}), "
-    "head_id TEXT NOT NULL CHECK(head_id ~ '^[0-9a-f]{64}$'), PRIMARY KEY(scope, principal))"
-    for prefix, scope_table in (("", "statement_scopes"), ("freshness.", "statement_checkpoints"))
+    sql
+    for prefix, scope_table in _SCHEMA_SCOPES
+    for sql in (
+        f"CREATE TABLE {prefix}forum_owner_chain_floor_scopes ("
+        f"scope TEXT PRIMARY KEY REFERENCES {prefix}{scope_table}(scope))",
+        f"CREATE TABLE {prefix}forum_owner_chain_floors ("
+        f"scope TEXT NOT NULL REFERENCES {prefix}forum_owner_chain_floor_scopes(scope), "
+        "principal TEXT NOT NULL, min_seq BIGINT NOT NULL CHECK(min_seq >= 0), "
+        f"head_seq BIGINT NOT NULL CHECK(head_seq BETWEEN min_seq AND {MAX_SEQUENCE}), "
+        "head_id TEXT NOT NULL CHECK(head_id ~ '^[0-9a-f]{64}$'), PRIMARY KEY(scope, principal))",
+    )
 )
+
+
+def valid_floor_principal(principal):
+    return isinstance(principal, str) and re.fullmatch(r"[!-~]{1,512}", principal) is not None
 
 
 @dataclass(frozen=True)
@@ -51,7 +61,8 @@ class PostgresForumOwnerChainFloors:
     @staticmethod
     def _read(db, scope, principals):
         if db.execute(
-            "SELECT 1 FROM statement_scopes JOIN freshness.statement_checkpoints USING (scope) WHERE scope=?",
+            "SELECT 1 FROM forum_owner_chain_floor_scopes "
+            "JOIN freshness.forum_owner_chain_floor_scopes USING (scope) WHERE scope=?",
             (scope,),
         ).fetchone() is None:
             raise StoreRejected()
@@ -86,10 +97,41 @@ class PostgresForumOwnerChainFloors:
                     pending.append((scope, principal, next_floor.min_seq, next_floor.head_seq, next_floor.head_id))
             if not pending:
                 return
-            for prefix in ("", "freshness."):
+            for prefix, _ in _SCHEMA_SCOPES:
                 db.executemany(
                     f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
                     "VALUES (?,?,?,?,?) ON CONFLICT (scope, principal) DO UPDATE "
                     "SET min_seq=excluded.min_seq, head_seq=excluded.head_seq, head_id=excluded.head_id",
                     pending,
+                )
+
+
+def initialize_statement_owner_chain_floors(store, scope, exported_floors, *, expected_count):
+    """Install the complete prior scope's floor export once, using an operator connection.
+
+    Exported floors are a mapping from principal to its wire-format floor. The
+    expected count comes from the same frozen source snapshot as that export.
+    An empty export is valid for a scope that has never retained a floor.
+    """
+    if not isinstance(scope, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", scope):
+        raise ValueError("invalid statement scope")
+    if (not isinstance(exported_floors, dict) or type(expected_count) is not int
+            or len(exported_floors) != expected_count):
+        raise ValueError("incomplete owner-chain floor export")
+    rows = []
+    for principal, value in exported_floors.items():
+        if not valid_floor_principal(principal):
+            raise ValueError("invalid floor principal")
+        floor = OwnerChainFloor.parse(value)
+        rows.append((scope, principal, floor.min_seq, floor.head_seq, floor.head_id))
+
+    with store._transaction(write=False) as db:
+        # A plain INSERT refuses repeated initialization or independent restore
+        # of one marker. The graph-scope foreign keys reject unprovisioned scopes.
+        for prefix, _ in _SCHEMA_SCOPES:
+            db.execute(f"INSERT INTO {prefix}forum_owner_chain_floor_scopes (scope) VALUES (?)", (scope,))
+            if rows:
+                db.executemany(
+                    f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
+                    "VALUES (?,?,?,?,?)", rows,
                 )
