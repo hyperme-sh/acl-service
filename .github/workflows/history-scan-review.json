@@ -622,5 +622,21 @@
     "start": 113,
     "end": 113,
     "reason": "Public SHA-256 of a file in the approved patch distribution contract"
+  },
+  {
+    "file": "7fbb2157c315ed3ca83be091ccc517b2575a6b49-156.txt",
+    "sha256": "6bd224153db433cfb411412d8cfcfde34ec8911e7822bd0268942434b662fc9b",
+    "rule": "generic-api-key",
+    "start": 22,
+    "end": 22,
+    "reason": "Ed25519PrivateKey type annotation without a value in the retained API wheel"
+  },
+  {
+    "file": "7fbb2157c315ed3ca83be091ccc517b2575a6b49-160.txt",
+    "sha256": "af6f82a5a034507240e1cb251654bb76cb9cb878a3363af6c9733c677bc2cf41",
+    "rule": "generic-api-key",
+    "start": 22,
+    "end": 22,
+    "reason": "Ed25519PrivateKey type annotation without a value in the retained API wheel"
   }
 ]
