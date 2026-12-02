@@ -204,6 +204,64 @@ def test_postgres_owner_chain_floor_cas_and_independent_restore(migrated_sync_ur
         engine.dispose()
 
 
+def test_normal_migration_initializes_only_declared_empty_scope(migrated_sync_url, tmp_path, monkeypatch):
+    from acl_service.migrate import install
+
+    token = uuid4().hex
+    spec = dict(history_schema='acl_h_' + token, checkpoint_schema='acl_c_' + token,
+                tenant=str(uuid4()), source=str(uuid4()))
+    provision_empty_statement_source(migrated_sync_url, **spec)
+    engine = create_engine(migrated_sync_url)
+    store = PostgresHistoryStore(migrated_sync_url, **spec, statements=True)
+    try:
+        store.enroll('owner', b'fixture')
+        graph = StatementSource(store, spec['tenant'], clock=lambda: 100, verifier=lambda *args: {})
+        for scope in ('forum', 'legacy'):
+            graph.provision(scope, 'fixture-forum', {}, 200, exclusive_grant=lambda *args: True)
+        with engine.begin() as conn:
+            for schema in (spec['history_schema'], spec['checkpoint_schema']):
+                conn.exec_driver_sql(f'DROP TABLE "{schema}".forum_owner_chain_floors')
+                conn.exec_driver_sql(f'DROP TABLE "{schema}".forum_owner_chain_floor_scopes')
+
+        postgres = tmp_path / 'postgres.json'
+        postgres.write_text(json.dumps(dict(version=1, databaseUrl=migrated_sync_url, tenant=spec['tenant'],
+            historySchema=spec['history_schema'], checkpointSchema=spec['checkpoint_schema'], source=spec['source'])))
+        bindings = tmp_path / 'bindings.json'
+        bindings.write_text(json.dumps(dict(version=1, bindings=[
+            dict(tenant=spec['tenant'], subject='service', scope='forum', postgresFile=str(postgres),
+                 initializeEmptyFloor=True),
+            dict(tenant=spec['tenant'], subject='service', scope='legacy', postgresFile=str(postgres)),
+        ])))
+        for path in (postgres, bindings):
+            path.chmod(0o600)
+        monkeypatch.setenv('SOCIACL_STATEMENT_BINDINGS_FILE', str(bindings))
+        role = make_url(migrated_sync_url).username
+        install(engine, runtime_roles=(role,))
+        floors = PostgresForumOwnerChainFloors(store)
+        guard = lambda: None
+        assert floors.read('forum', ['owner'], guard) == [None]
+        with pytest.raises(StoreRejected):
+            floors.read('legacy', ['owner'], guard)
+        tip = OwnerChainFloor(1, 2, 'a' * 64)
+        floors.advance('forum', [('owner', None, tip)], guard)
+        install(engine, runtime_roles=(role,))
+        assert floors.read('forum', ['owner'], guard) == [tip]
+        with engine.begin() as conn:
+            schema = spec['checkpoint_schema']
+            conn.exec_driver_sql(f'DELETE FROM "{schema}".forum_owner_chain_floors')
+            conn.exec_driver_sql(f'DELETE FROM "{schema}".forum_owner_chain_floor_scopes')
+        with pytest.raises(StoreRejected):
+            install(engine, runtime_roles=(role,))
+        with pytest.raises(StoreRejected):
+            floors.read('forum', ['owner'], guard)
+    finally:
+        store.close()
+        with engine.begin() as conn:
+            for schema in (spec['history_schema'], spec['checkpoint_schema']):
+                conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        engine.dispose()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restricted_role", [False, True])
 async def test_protected_recovery_restart_and_policy_refusal(tmp_path, migrated_sync_url, monkeypatch, restricted_role):

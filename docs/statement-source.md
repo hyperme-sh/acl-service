@@ -155,6 +155,17 @@ assert that a floor is still absent. Reads use `acl:statements:read`.
 Advances use `acl:statements:write`. The existing authenticated tenant,
 subject and statement-scope binding selects the protected source.
 
+For a PostgreSQL binding whose previous consumer never retained floor rows,
+set `initializeEmptyFloor: true` on its private statement binding. Make that
+file available to the normal ACL migration with `SOCIACL_STATEMENT_BINDINGS_FILE`
+or `--statement-bindings-file`. The owner migration prepares the floor tables
+in the existing protected schemas and initializes the declared scope. Repeating
+migration preserves the existing markers and all floor rows. Partial tables or
+one-sided markers refuse migration. The serving role receives floor-table access
+through that migration and still uses the existing statement binding.
+
+Use the operator import below for a scope with prior floor rows.
+
 New PostgreSQL statement sources include the floor tables. For an existing
 source, its schema owner runs `install_statement_owner_chain_floors` from
 `acl_service.infrastructure.postgres_media_provision` against the existing
