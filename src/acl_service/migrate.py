@@ -71,7 +71,7 @@ def install_owner_schema(engine, tenants, *, statement_bindings_file=None):
     migrate_statement_floors(engine, statement_bindings_file, ("acl_runtime",), tenant_ids)
 
 
-def migrate_statement_floors(engine, bindings_file, runtime_roles, tenant_ids=None):
+def migrate_statement_floors(engine, bindings_file, runtime_roles, tenant_ids=None, *, before_commit=None):
     if bindings_file is None:
         bindings_file = os.environ.get("SOCIACL_STATEMENT_BINDINGS_FILE")
     if bindings_file is None:
@@ -99,7 +99,7 @@ def migrate_statement_floors(engine, bindings_file, runtime_roles, tenant_ids=No
             continue
         store = PostgresHistoryStore(None, history_schema=source.history_schema, checkpoint_schema=source.checkpoint_schema,
                                      tenant=source.tenant, source=source.source, statements=True, migration_engine=engine)
-        with store._transaction(write=False) as db:
+        with store._transaction(write=False, before_commit=before_commit) as db:
             migrate_empty_statement_scope(db, binding.scope, role)
         migrated.add(key)
 

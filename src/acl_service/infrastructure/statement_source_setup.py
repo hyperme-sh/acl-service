@@ -9,7 +9,7 @@ from acl_service.infrastructure.statement_bindings import MAX_CONFIG_BYTES, _pat
 from acl_service.migrate import migrate_statement_floors
 
 
-def prepare_statement_source(owner_url, bindings_file, *, runtime_role, tenant):
+def prepare_statement_source(owner_url, bindings_file, *, runtime_role, tenant, current=None):
     with _private_file(_path(bindings_file)) as file:
         binding, = parse_settings(file.read(MAX_CONFIG_BYTES + 1))
     if binding.tenant != tenant or not binding.initialize_empty_floor:
@@ -28,17 +28,21 @@ def prepare_statement_source(owner_url, bindings_file, *, runtime_role, tenant):
             lock.exec_driver_sql("SET LOCAL lock_timeout = '3000ms'")
             lock.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:source, 0))"),
                          {'source': 'acl-statement-source:' + source.history_schema})
+            if current is not None:
+                current()
             count, owned = lock.execute(text("""
                 SELECT count(*), bool_and(pg_get_userbyid(nspowner) = current_user)
                 FROM pg_namespace WHERE nspname IN (:history, :checkpoint)
             """), {'history': source.history_schema, 'checkpoint': source.checkpoint_schema}).one()
             if count == 0:
-                provision_empty_statement_source(owner, **spec)
+                provision_empty_statement_source(owner, before_commit=current, **spec)
             elif count != 2 or not owned:
                 raise ValueError('Statement schemas must be absent or both owned by the migration role')
             PostgresHistoryStore(None, migration_engine=engine, statements=True, read_snapshot=True, **spec)
-            migrate_statement_floors(engine, bindings_file, (runtime_role,), (tenant,))
+            migrate_statement_floors(engine, bindings_file, (runtime_role,), (tenant,), before_commit=current)
             _grant_statement_runtime(lock, source, runtime_role)
+            if current is not None:
+                current()
     finally:
         engine.dispose()
 
