@@ -82,7 +82,8 @@ def test_application_factory_uses_configured_bindings(monkeypatch):
 def test_postgres_binding_uses_its_protected_source_for_owner_chain_floors(configured):
     config, _, _, _ = configured
     config.write_text(json.dumps({'version': 1, 'bindings': [
-        dict(tenant=TENANT, subject='service', scope='forum', postgresFile=str(config.parent / 'postgres.json')),
+        dict(tenant=TENANT, subject='service', scope='forum', postgresFile=str(config.parent / 'postgres.json'),
+             rotationMode='owner-chain'),
     ]}))
     scope_checks = []
     store = object()
@@ -90,5 +91,5 @@ def test_postgres_binding_uses_its_protected_source_for_owner_chain_floors(confi
                              check_scope=lambda scope, **kwargs: scope_checks.append((scope, kwargs)))
     bindings = load_statement_bindings({CONFIG_NAME: str(config)}, source_factory=lambda _: source)
     binding = bindings[(UUID(TENANT), 'service', 'forum')]
-    assert scope_checks == [('forum', {'forum': None})]
+    assert scope_checks == [('forum', {'forum': None, 'rotation_mode': 'owner-chain'})]
     assert binding.owner_chain_floors.store is store
