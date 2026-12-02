@@ -265,6 +265,7 @@ def test_normal_migration_initializes_only_declared_empty_scope(migrated_sync_ur
 def test_deployment_prepares_statement_schemas_with_existing_restricted_role(migrated_sync_url, tmp_path):
     from acl_service.infrastructure.media_postgres_settings import read_postgres_settings
     from acl_service.infrastructure.statement_source_setup import prepare_statement_source
+    from acl_service.migrate import migrate_statement_floors
 
     nonce = uuid4().hex
     role = f'acl_test_{nonce}'
@@ -285,14 +286,26 @@ def test_deployment_prepares_statement_schemas_with_existing_restricted_role(mig
         with engine.begin() as db:
             db.exec_driver_sql(f'CREATE ROLE "{role}" LOGIN NOINHERIT PASSWORD \'{nonce}\'')
         prepare_statement_source(migrated_sync_url, str(bindings), runtime_role=role, tenant=tenant)
+        owner = PostgresHistoryStore(None, history_schema=history, checkpoint_schema=checkpoint,
+                                     tenant=str(tenant), source=str(source), statements=True, migration_engine=engine)
+        try:
+            owner.enroll('owner', b'fixture')
+            graph = StatementSource(owner, str(tenant), clock=lambda: 100, verifier=lambda *args: {})
+            graph.provision('forum', 'fixture-forum', {}, 200, exclusive_grant=lambda *args: True)
+        finally:
+            owner.close()
         store = read_postgres_settings(postgres, tenant).open(statements=True, read_snapshot=True)
         try:
             floors = PostgresForumOwnerChainFloors(store)
             tip = OwnerChainFloor(1, 2, 'a' * 64)
             guard = lambda: None
+            with pytest.raises(StoreRejected):
+                floors.read('forum', ['owner'], guard)
+            migrate_statement_floors(engine, str(bindings), (role,), (tenant,))
             assert floors.read('forum', ['owner'], guard) == [None]
             floors.advance('forum', [('owner', None, tip)], guard)
             prepare_statement_source(migrated_sync_url, str(bindings), runtime_role=role, tenant=tenant)
+            migrate_statement_floors(engine, str(bindings), (role,), (tenant,))
             assert floors.read('forum', ['owner'], guard) == [tip]
             with store.engine.begin() as db:
                 assert not db.exec_driver_sql(f"SELECT has_schema_privilege('{history}', 'CREATE')").scalar_one()

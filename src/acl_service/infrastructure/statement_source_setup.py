@@ -6,7 +6,6 @@ from acl_service.infrastructure.media_postgres_settings import read_postgres_set
 from acl_service.infrastructure.postgres_history_store import PostgresHistoryStore
 from acl_service.infrastructure.postgres_media_provision import provision_empty_statement_source
 from acl_service.infrastructure.statement_bindings import MAX_CONFIG_BYTES, _path, _private_file, parse_settings
-from acl_service.migrate import migrate_statement_floors
 
 
 def prepare_statement_source(owner_url, bindings_file, *, runtime_role, tenant, current=None):
@@ -39,7 +38,6 @@ def prepare_statement_source(owner_url, bindings_file, *, runtime_role, tenant, 
             elif count != 2 or not owned:
                 raise ValueError('Statement schemas must be absent or both owned by the migration role')
             PostgresHistoryStore(None, migration_engine=engine, statements=True, read_snapshot=True, **spec)
-            migrate_statement_floors(engine, bindings_file, (runtime_role,), (tenant,), before_commit=current)
             _grant_statement_runtime(lock, source, runtime_role)
             if current is not None:
                 current()
