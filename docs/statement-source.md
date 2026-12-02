@@ -164,6 +164,17 @@ migration preserves the existing markers and all floor rows. Partial tables or
 one-sided markers refuse migration. The serving role receives floor-table access
 through that migration and still uses the existing statement binding.
 
+The deployment owner can call
+`acl_service.infrastructure.statement_source_setup.prepare_statement_source`
+with its existing migration connection, the private binding path, the
+serving role and the expected tenant. It creates the two absent schemas
+in that same database, runs the floor migration, and grants the serving
+role access to the source tables. The migration and serving connections
+must use separate roles. A retry validates the paired source and leaves
+previous floor rows intact. Admit the signed graph through the existing
+statement enrollment path before mounting the binding in a serving ACL
+process.
+
 Use the operator import below for a scope with prior floor rows.
 
 New PostgreSQL statement sources include the floor tables. For an existing
