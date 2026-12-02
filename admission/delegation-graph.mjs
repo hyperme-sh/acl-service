@@ -62,7 +62,14 @@ export function delegationGraph(accounts, contextFor, now, graph) {
       const key = chain.findLast(rotation => rotation.issuedAt <= row.record.issuedAt)?.nextKey
         ?? row.record.principal;
       if (candidate && key !== owner.ownerHead.currentKey) throw Error('retired-owner-key');
-      take(verifyKeySignature(key, row.record.sig, row.bytes));
+      const signature = verifyKeySignature(key, row.record.sig, row.bytes);
+      if (!signature.ok && !candidate) {
+        // The old key could have signed an admitted record earlier in the rotation second.
+        const previous = chain.findLast(rotation => rotation.issuedAt < row.record.issuedAt)?.nextKey
+          ?? row.record.principal;
+        if (key !== previous && verifyKeySignature(previous, row.record.sig, row.bytes).ok) return;
+      }
+      take(signature);
     } else if (candidate) {
       take(verifySignedAt(row.record.principal, owner.account.rotations, owner.context,
         row.bytes, row.record.sig, row.record.issuedAt));

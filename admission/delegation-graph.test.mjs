@@ -81,4 +81,12 @@ test('protected forum journal uses current owner authority and retains cancellat
   assert.throws(() => source([], [signed({...body, issuedAt: f.now - 2}, genesis, f.genesis)]),
     /retired-owner-key/);
   assert.throws(() => source([], [revocation]), /unknown-delegation/);
+  const historical = signed({...body, issuedAt: f.now - 1, nonce: prefix + '2'.repeat(32)}, genesis, f.genesis);
+  const cancel = {v: 1, principal: body.principal, issuedAt: f.now - 1,
+    delegationId: parseAgentDelegation(historical.record).value.id};
+  const historicalCancellation = {kind: 'revocation',
+    record: {...cancel, sig: signWithKeyring(genesis, agentRevocationBytes(cancel), f.genesis).value}};
+  assert.deepEqual(source([historical, historicalCancellation], [delegation]).snapshot.rows,
+    [historical, historicalCancellation, delegation]);
+  assert.throws(() => source([], [historical]), /bad-signature/);
 });
