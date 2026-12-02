@@ -153,3 +153,38 @@ def initialize_statement_owner_chain_floors(store, scope, exported_floors, *, ex
                     f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
                     "VALUES (?,?,?,?,?)", rows,
                 )
+
+
+def migrate_empty_statement_scope(db, scope, runtime_role):
+    """Prepare a declared never-used floor under the protected source lock."""
+    from acl_service.infrastructure.postgres_history_store import scope_name
+
+    history, checkpoint = scope_name(db.history), scope_name(db.checkpoint)
+    schemas = (history, checkpoint)
+    tables = ('forum_owner_chain_floor_scopes', 'forum_owner_chain_floors')
+    present = [
+        db.execute('SELECT to_regclass(?) IS NOT NULL', (f'{schema}.{table}',)).scalar_one()
+        for schema in schemas for table in tables
+    ]
+    if any(present) and not all(present):
+        raise StoreRejected()
+    if not any(present):
+        for sql in FLOOR_TABLES:
+            db.execute(sql)
+    markers = [
+        db.execute(f'SELECT principal_limit FROM {prefix}forum_owner_chain_floor_scopes WHERE scope=?',
+                   (scope,)).fetchone()
+        for prefix, _ in _SCHEMA_SCOPES
+    ]
+    if markers[0] != markers[1]:
+        raise StoreRejected()
+    if markers[0] is None:
+        for prefix, _ in _SCHEMA_SCOPES:
+            db.execute(f'INSERT INTO {prefix}forum_owner_chain_floor_scopes VALUES (?,?)',
+                       (scope, MAX_FLOOR_PRINCIPALS))
+
+    quote = db.connection.dialect.identifier_preparer.quote_identifier
+    role = quote(runtime_role)
+    for schema in schemas:
+        db.execute(f'GRANT SELECT ON {schema}.{tables[0]} TO {role}')
+        db.execute(f'GRANT SELECT, INSERT, UPDATE ON {schema}.{tables[1]} TO {role}')

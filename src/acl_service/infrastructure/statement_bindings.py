@@ -23,6 +23,7 @@ class BindingSettings:
     freshness: Path | None
     forum_commit: tuple[str, str, Path] | None = None
     postgres_file: Path | None = None
+    initialize_empty_floor: bool = False
 
 
 def _unique(pairs):
@@ -54,7 +55,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
             raise ValueError('invalid binding')
-        storage = set(row) - required - {'forumCommit'}
+        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor'}
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
         if not isinstance(row['tenant'], str):
@@ -67,6 +68,9 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                 or not isinstance(scope, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', scope)):
             raise ValueError('invalid binding identity')
         postgres_file = _path(row['postgresFile']) if 'postgresFile' in row else None
+        initialize_empty = row.get('initializeEmptyFloor', False)
+        if type(initialize_empty) is not bool or (initialize_empty and postgres_file is None):
+            raise ValueError('empty floor initialization requires a PostgreSQL binding')
         history = _path(row['historyFile']) if postgres_file is None else None
         freshness = _path(row['freshnessFile']) if postgres_file is None else None
         key = (tenant, subject, scope)
@@ -86,7 +90,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                     or not isinstance(data['forumId'], str) or not re.fullmatch(r'[!-~]{1,256}', data['forumId'])):
                 raise ValueError('invalid forum commit binding')
             commit = (data['origin'], data['forumId'], _path(data['credentialFile']))
-        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file))
+        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file, initialize_empty))
     return tuple(result)
 
 
