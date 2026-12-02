@@ -3,19 +3,52 @@ import {enforceStatementQuota} from './statement-quota.mjs';
 // Uses the same authenticated identity contexts as recovery admission.
 import {resolveStoreAccount, verifyObjectRecord, verifySeeGrant, verifyPostGrant,
   parseObjectRecord, parseSeeGrant, parsePostGrant, grantSoul, postSoul, objectPrincipal, verifyKeySignature} from 'sociacl-ids';
+import {ownerRotateId, parseOwnerRotate, resolveOwnerChain, verifyOwnerObjectRecord,
+  verifyOwnerSeeGrant, verifyOwnerPostGrant} from 'sociacl-ids/owner-chain';
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
+
+function ownerRotations(accounts, graph) {
+  const byPrincipal = new Map();
+  const retained = new Map();
+  const collect = envelope => {
+    if (envelope?.kind !== 'owner-rotate') return;
+    if (Object.keys(envelope).length !== 3 || !Object.hasOwn(envelope, 'record') || !Object.hasOwn(envelope, 'soul'))
+      throw Error('bad-envelope');
+    const row = take(parseOwnerRotate(envelope.record));
+    if (ownerRotateId(row) !== envelope.soul || !accounts.has(row.principal)) throw Error('bad-owner-rotation');
+    const chain = byPrincipal.get(row.principal) ?? [];
+    chain.push(row);
+    byPrincipal.set(row.principal, chain);
+    if (!retained.has(envelope.soul)) retained.set(envelope.soul, envelope);
+  };
+  graph.rows.forEach(collect);
+  if (graph.statementOnly && graph.candidates.some(row => row?.kind === 'owner-rotate'))
+    throw Error('operator-rotation-required');
+  graph.candidates.forEach(collect);
+  return {byPrincipal, retained: [...retained.values()]};
+}
+
 export function statementGraph(accounts, contextFor, now, graph) {
+  const ownerChain = graph.rotationMode === 'owner-chain';
+  const rotations = ownerChain ? ownerRotations(accounts, graph) : null;
+  const ownerContext = {now, policy: {clockSkewSeconds: 0}};
+  const histories = new Map();
   const currentKeys = new Map();
   const heads = {}, history = {completeThrough: now, links: [], accounts: []};
   for (const [principal, account] of accounts) {
     if (account.frozen) throw Error('frozen-history');
+    if (ownerChain && account.rotations.length) throw Error('mixed-mode');
     const diagnostics = [], head = resolveStoreAccount(principal, account.rotations, contextFor(account, now), diagnostics);
     if (diagnostics.length || !head.bindingEpub || head.rotations.length !== account.rotations.length ||
         account.entries.some(row => row.issuedAt > now)) throw Error('invalid-history');
-    currentKeys.set(principal, head.currentKey);
-    heads[principal] = head.rotations.at(-1)?.seq ?? 0;
+    const signing = ownerChain
+      ? take(resolveOwnerChain(principal, rotations.byPrincipal.get(principal) ?? [], ownerContext))
+      : head;
+    currentKeys.set(principal, signing.currentKey);
+    histories.set(principal, signing.rotations);
+    if (!ownerChain) heads[principal] = head.rotations.at(-1)?.seq ?? 0;
     history.links.push(...account.links.values());
-    history.accounts.push({principal, rotations: account.rotations, revocations: account.ownRevokes,
+    history.accounts.push({principal, rotations: ownerChain ? signing.rotations : account.rotations, revocations: account.ownRevokes,
       genesisEpubBindings: [account.genesis]});
   }
   const parse = envelope => {
@@ -34,8 +67,16 @@ export function statementGraph(accounts, contextFor, now, graph) {
     take(({object: verifyObjectRecord, see: verifySeeGrant, post: verifyPostGrant}[row.kind])(
       row.record, account.rotations, contextFor(account, now)));
   };
-  const held = graph.rows.map(parse), proposed = graph.candidates.map(parse);
-  for (const row of proposed) verify(row);
+  const statements = rows => (ownerChain ? rows.filter(row => row?.kind !== 'owner-rotate') : rows).map(parse);
+  const held = statements(graph.rows), proposed = statements(graph.candidates);
+  const verifyStatement = row => {
+    if (!ownerChain) return verify(row);
+    const chain = histories.get(row.record.owner);
+    if (!chain) throw Error('unknown-owner');
+    take(({object: verifyOwnerObjectRecord, see: verifyOwnerSeeGrant, post: verifyOwnerPostGrant}[row.kind])(
+      row.record, chain, ownerContext));
+  };
+  for (const row of proposed) verifyStatement(row);
   const latest = (kind, object, accessor) => {
     const eligible = held.filter(row => row.kind === kind && row.record.object === object && row.record.accessor === accessor);
     eligible.sort((a,b) => b.record.hamState-a.record.hamState || a.record.stated-b.record.stated || Buffer.compare(a.bytes,b.bytes));
@@ -47,12 +88,12 @@ export function statementGraph(accounts, contextFor, now, graph) {
     if (principal === forumOwner) return true;
     const row = latest(kind, graph.forum, principal);
     if (!row || row.record.stated !== 1 || row.record.from > now || row.record.until <= now) return false;
-    verify(row); return true;
+    verifyStatement(row); return true;
   };
   if (graph.statementOnly && proposed.some(row => row.record.object.startsWith('room_'))) {
-    requireCurrentParentOwner(held, graph.forum, forumOwner, verify);
+    requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
     const child = proposed.find(row => row.record.object.startsWith('room_'));
-    requireCurrentParentOwner([...held, ...proposed], child.record.object, child.record.owner, verify, 'missing-room-owner');
+    requireCurrentParentOwner([...held, ...proposed], child.record.object, child.record.owner, verifyStatement, 'missing-room-owner');
   }
   if (graph.statementOnly) authorizeAppObjectAppend(proposed, held, allowed, now);
   if (graph.forumUpdate !== undefined) {
@@ -68,7 +109,7 @@ export function statementGraph(accounts, contextFor, now, graph) {
     const ownerRow = [...proposed, ...held].find(row => row.kind === 'object' &&
       row.record.object === statementId && row.record.owner === principal);
     if (!ownerRow || !statementId.startsWith('stmt_')) throw Error('forum-update-object-missing');
-    verify(ownerRow);
+    verifyStatement(ownerRow);
   }
   // Retain every admitted cancellation and prior record. No overwriting history.
   const identity = row => JSON.stringify([row.kind, row.soul, Buffer.from(row.bytes).toString('base64')]);
@@ -81,8 +122,9 @@ export function statementGraph(accounts, contextFor, now, graph) {
   if (graph.statementOnly && novel.length)
     enforceStatementQuota(held, novel, proposed[0].record.owner, accounts.keys());
   const rows = [...held, ...novel].map(({kind, soul, record}) => ({kind, soul, record}));
-  if (rows.length > 1024) throw Error('graph-capacity');
+  const retainedRows = ownerChain ? [...rotations.retained, ...rows] : rows;
+  if (retainedRows.length > 1024) throw Error('graph-capacity');
   const snapshot = {completeThrough: now, history, rows};
   if (Buffer.byteLength(JSON.stringify(snapshot)) > 4*1024*1024) throw Error('graph-capacity');
-  return {snapshot, heads};
+  return ownerChain ? {snapshot, heads, retainedRows} : {snapshot, heads};
 }

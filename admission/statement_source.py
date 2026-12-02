@@ -96,6 +96,7 @@ class StatementSource:
         return json.loads(verifier._run_verifier(principal, at, genesis=_record(account.genesis),
             entries=[_record(row) for row in account.entries], peers=_peer_inputs(principal, accounts),
             graph={"forum": doc["forum"], "rows": doc["rows"], "candidates": candidates,
+                   "rotationMode": doc.get("rotationMode", "witnessed"),
                    "statementOnly": statement_only, **({"forumUpdate": update} if update is not None else {})}))
 
     @staticmethod
@@ -122,20 +123,22 @@ class StatementSource:
             raise AdmissionRejected("statement policy expired")
         return row, doc
 
-    def check_scope(self, scope, *, forum=None):
+    def check_scope(self, scope, *, forum=None, rotation_mode=None):
         """Check an existing scope and its independent checkpoint without writes."""
         arguments = {"read_snapshot": True} if getattr(self.store, "provisioned_statements", False) else {}
         with self.store._transaction(write=False, **arguments) as db:
             _, doc = self._load(db, scope, int(self.clock()))
             if forum is not None and doc["forum"] != forum:
                 raise AdmissionRejected("forum differs")
+            if rotation_mode is not None and doc.get("rotationMode", "witnessed") != rotation_mode:
+                raise AdmissionRejected("statement rotation mode differs")
 
     def _fence(self, db, scope, row, at):
         message = encoded([self.tenant, scope, at, row[0], hashlib.sha256(row[2]).hexdigest(),
                            authority_digest(db).hex()])
         return hmac.new(row[1], message, hashlib.sha256).hexdigest()
 
-    def provision(self, scope, forum, policy, policy_until, *, exclusive_grant):
+    def provision(self, scope, forum, policy, policy_until, *, exclusive_grant, rotation_mode="witnessed"):
         """Operator-only creation, empty rows, no imported snapshot or history.
 
         exclusive_grant(scope, forum) must independently attest that this new
@@ -150,6 +153,10 @@ class StatementSource:
                 raise AdmissionRejected("no exclusive graph grant")
         guard()
         doc = {"forum": forum, "rows": [], "policy": json.loads(encoded(policy)), "policyUntil": policy_until}
+        if rotation_mode == "owner-chain" and getattr(self.store, "provisioned_statements", False):
+            doc["rotationMode"] = rotation_mode
+        elif rotation_mode != "witnessed":
+            raise AdmissionRejected("owner-chain mode requires a PostgreSQL statement source")
         if type(policy_until) is not int or policy_until <= at or len(encoded(doc)) > MAX_BYTES:
             raise AdmissionRejected("invalid policy")
         with self.store._transaction(write=True, before_commit=guard) as db:
@@ -245,14 +252,15 @@ class StatementSource:
                 raise AdmissionRejected("statement capacity")
             for principal, head in result["heads"].items():
                 self.store._observe_floor(db, principal, head)
-            if doc["rows"] == snapshot["rows"]:
+            retained = result.get("retainedRows", snapshot["rows"])
+            if doc["rows"] == retained:
                 if update is not None and previous is None:
                     raise AdmissionRejected("forum statement object already retained")
                 return True
-            doc["rows"] = snapshot["rows"]
+            doc["rows"] = retained
             document = encoded(doc)
-            if updates and len(document) > MAX_BYTES:
-                raise AdmissionRejected("forum update source capacity")
+            if len(document) > MAX_BYTES:
+                raise AdmissionRejected("statement source capacity")
             next_row = (held[0] + 1, held[1], document)
             db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*next_row, scope))
             self._checkpoint(db, scope, next_row, write=True)

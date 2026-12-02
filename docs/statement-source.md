@@ -138,6 +138,20 @@ decision rolls back the ACL write.
 
 ## Forum owner-chain floors
 
+A fresh PostgreSQL statement scope can select `rotation_mode="owner-chain"`
+at owner provisioning. Its private binding must declare
+`"rotationMode": "owner-chain"`. Existing scopes use witnessed mode by
+default. The source checks the mode against the independently checkpointed
+scope before it attaches the binding.
+
+After admitting the witness-attested genesis, the statement owner appends
+`{kind: "owner-rotate", soul: <ownerRotateId>, record: <signed owner-rotate>}`
+through the operator append path. Each rotation must carry the previous-key
+and successor-key signatures. The statement verifier rejects witnessed
+rotations in an owner-chain scope and uses the owner-signoff verifiers for
+object, see and post rows. Snapshots return owner rotations in each account's
+`rotations` array. The HTTP statement append route cannot enroll rotations.
+
 For a bound PostgreSQL source, POST `.../{scope}/owner-chain-floor-read`
 takes `{principal}` and returns `{initialized: true, floor}`. The floor is null when absent or
 an object with `minSeq`, `headSeq`, and the lowercase hex `headId`.

@@ -24,6 +24,7 @@ class BindingSettings:
     forum_commit: tuple[str, str, Path] | None = None
     postgres_file: Path | None = None
     initialize_empty_floor: bool = False
+    rotation_mode: str = 'witnessed'
 
 
 def _unique(pairs):
@@ -55,7 +56,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
             raise ValueError('invalid binding')
-        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor'}
+        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode'}
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
         if not isinstance(row['tenant'], str):
@@ -71,6 +72,9 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         initialize_empty = row.get('initializeEmptyFloor', False)
         if type(initialize_empty) is not bool or (initialize_empty and postgres_file is None):
             raise ValueError('empty floor initialization requires a PostgreSQL binding')
+        rotation_mode = row.get('rotationMode', 'witnessed')
+        if rotation_mode not in ('witnessed', 'owner-chain') or (rotation_mode == 'owner-chain' and postgres_file is None):
+            raise ValueError('owner-chain mode requires a PostgreSQL binding')
         history = _path(row['historyFile']) if postgres_file is None else None
         freshness = _path(row['freshnessFile']) if postgres_file is None else None
         key = (tenant, subject, scope)
@@ -90,7 +94,8 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                     or not isinstance(data['forumId'], str) or not re.fullmatch(r'[!-~]{1,256}', data['forumId'])):
                 raise ValueError('invalid forum commit binding')
             commit = (data['origin'], data['forumId'], _path(data['credentialFile']))
-        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file, initialize_empty))
+        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file,
+                                      initialize_empty, rotation_mode))
     return tuple(result)
 
 
@@ -194,7 +199,7 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 raise ValueError('protected source required')
             if binding.postgres_file is not None:
                 forum = binding.forum_commit[1] if binding.forum_commit is not None else None
-                source.check_scope(binding.scope, forum=forum)
+                source.check_scope(binding.scope, forum=forum, rotation_mode=binding.rotation_mode)
             forum_commit = None
             if binding.forum_commit is not None:
                 origin, forum, path = binding.forum_commit

@@ -8,7 +8,9 @@ from contextlib import asynccontextmanager
 import asyncio
 import json
 from pathlib import Path
+import subprocess
 from threading import Barrier
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
@@ -17,6 +19,7 @@ from asgi_lifespan import LifespanManager
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
+from fastapi import FastAPI
 
 from acl_service import deps
 from acl_service.app import create_app
@@ -35,6 +38,79 @@ from auth_service.schemas import AuthMeResponse
 from history_admission import EnrollmentGrant, HistoryAdmission
 from signed_store_source import SignedStoreSource
 from statement_source import StatementSource
+
+
+@pytest.mark.asyncio
+async def test_authenticated_owner_chain_snapshot_and_anchored_floor(migrated_sync_url):
+    from acl_service.interfaces.api.statement_routes import StatementBinding, router
+
+    directory = Path(__file__).parent
+    identity = json.loads((directory / 'fixture.json').read_bytes())
+    fixture = json.loads(subprocess.check_output(['node', str(directory / 'owner-statement-fixture.mjs')]))
+    tenant, now, principal = uuid4(), identity['now'], identity['genesis']
+    token = uuid4().hex
+    spec = dict(history_schema='acl_h_' + token, checkpoint_schema='acl_c_' + token,
+                tenant=str(tenant), source=str(uuid4()))
+    provision_empty_statement_source(migrated_sync_url, **spec)
+    engine = create_engine(migrated_sync_url)
+    store = PostgresHistoryStore(migrated_sync_url, **spec, statements=True)
+    trust = {key: identity[key] for key in ('policy', 'jwks', 'pinnedIss')}
+    graph = StatementSource(store, str(tenant), clock=lambda: now)
+    scope = 's3rch-forum-agent'
+    try:
+        grant = EnrollmentGrant(principal, 'qualification', 'one-use-grant', now + 60)
+        admission = HistoryAdmission(store, grant_for=lambda _: grant, clock=lambda: now, trust_at=lambda _: trust)
+        admission.enroll(principal, json.dumps(identity['binding']).encode(), identity['signature'])
+        graph.provision(scope, fixture['forum'], trust, now + 60, exclusive_grant=lambda *_: True,
+                        rotation_mode='owner-chain')
+        with pytest.raises(AdmissionRejected, match='rotation mode differs'):
+            graph.check_scope(scope, rotation_mode='witnessed')
+        graph.provision('witnessed', fixture['forum'], trust, now + 60, exclusive_grant=lambda *_: True)
+        witnessed = graph.read('witnessed', now)['fence']
+        with pytest.raises(AdmissionRejected):
+            graph.append('witnessed', now, witnessed, fixture['rows'], statement_only=False)
+        initial = graph.read(scope, now)['fence']
+        with pytest.raises(AdmissionRejected):
+            graph.append(scope, now, initial, fixture['rows'])
+        damaged = [dict(fixture['rows'][0], record=dict(fixture['rows'][0]['record'], nextSig='A' * 86))]
+        with pytest.raises(AdmissionRejected):
+            graph.append(scope, now, initial, damaged, statement_only=False)
+        graph.append(scope, now, initial, fixture['rows'], statement_only=False)
+
+        initialize_statement_owner_chain_floors(store, scope, {}, expected_count=0)
+        app = FastAPI()
+        app.include_router(router, prefix='/api/v1')
+        app.state.statement_bindings = {(tenant, 'service', scope): StatementBinding(
+            scope, graph, owner_chain_floors=PostgresForumOwnerChainFloors(store))}
+        app.state.statement_slots = asyncio.Semaphore(2)
+        app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+        app.dependency_overrides[deps.require_matched_tenant] = lambda: tenant
+        app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(
+            sub='service', scopes=['acl:statements:read', 'acl:statements:write'])
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            path = f'/api/v1/acl/sociacl/statements/{scope}'
+            response = await client.post(path + '/snapshot', json={'evaluatedAt': now})
+            assert response.status_code == 200
+            snapshot = response.json()['snapshot']
+            assert snapshot['history']['accounts'][0]['rotations'] == [fixture['rows'][0]['record']]
+            assert snapshot['rows'] == fixture['rows'][1:]
+            read_path = path + '/owner-chain-floor-read'
+            assert (await client.post(read_path, json={'principal': principal})).json() == {
+                'initialized': True, 'floor': None}
+            advanced = await client.post(path + '/owner-chain-floor-advance', json={
+                'principal': principal, 'expectedPrev': None, 'next': fixture['floor']})
+            assert advanced.status_code == 200 and advanced.json() == {'ok': True}
+            assert (await client.post(read_path, json={'principal': principal})).json() == {
+                'initialized': True, 'floor': fixture['floor']}
+        store.append(principal, 0, json.dumps(identity['oidc-rotate']).encode())
+        with pytest.raises(AdmissionRejected):
+            graph.read(scope, now)
+    finally:
+        store.close()
+        with engine.begin() as conn:
+            for field in ('history_schema', 'checkpoint_schema'):
+                conn.execute(text(f'DROP SCHEMA IF EXISTS "{spec[field]}" CASCADE'))
+        engine.dispose()
 
 
 def test_postgres_forum_commit_and_checkpoint(migrated_sync_url):
