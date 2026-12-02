@@ -5,13 +5,30 @@ from unittest import TestCase
 from unittest.mock import patch, Mock
 from uuid import UUID
 import sys
-from acl_service.infrastructure.delegation_bindings import CONFIG_NAME, load_delegation_bindings
+from acl_service.infrastructure.delegation_bindings import (
+    CONFIG_NAME, forum_delegation_bindings, load_delegation_bindings,
+)
 from acl_service.infrastructure.statement_bindings import BindingSettings, _source
 
 
 class DelegationBindingUnits(TestCase):
     def test_disabled_never_uses_statement_settings(self):
         self.assertIsNone(load_delegation_bindings({'SOCIACL_STATEMENT_BINDINGS_FILE':'/private/statements'}))
+
+    def test_paired_binding_only_projects_explicit_forum_subjects(self):
+        tenant = UUID('a5ed86d0-cb50-4404-a5ac-410aab086a82')
+        eligible = (tenant, 'service', 'forum')
+        source = object()
+        factory = Mock()
+        statements = {
+            eligible: SimpleNamespace(scope='forum', delegation_source=source),
+            (tenant, 'reader', 'forum'): SimpleNamespace(scope='forum', delegation_source=None),
+        }
+        with patch.dict(sys.modules, {'acl_service.interfaces.api.statement_routes':
+                                     SimpleNamespace(StatementBinding=factory)}):
+            self.assertEqual(forum_delegation_bindings(None), {})
+            self.assertEqual(forum_delegation_bindings(statements), {eligible: factory.return_value})
+            factory.assert_called_once_with('forum', source)
 
     def test_configured_path_and_factory_are_explicit(self):
         factory = Mock()
