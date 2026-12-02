@@ -105,3 +105,65 @@ async def test_timed_out_threads_keep_capacity_until_stopped(kind):
             if not app.state.statement_slots.locked(): break
             await asyncio.sleep(.01)
         assert not app.state.statement_slots.locked()
+
+
+@pytest.mark.asyncio
+async def test_owner_chain_floor_transport_uses_statement_identity_and_scope():
+    from acl_service.domain.history_store import HistoryConflict
+    from acl_service.infrastructure.forum_owner_chain_floor import OwnerChainFloor
+
+    tenant = uuid4()
+    eligible = tenant
+    actor = SimpleNamespace(sub='service', scopes=['acl:statements:read'])
+    calls = []
+    floor = OwnerChainFloor(1, 2, 'a' * 64)
+
+    def read(scope, principals, guard):
+        guard()
+        calls.append((scope, principals))
+        return [floor if principal == 'owner' else None for principal in principals]
+
+    def advance(scope, changes, guard):
+        guard()
+        calls.append((scope, changes))
+        if changes[0][1] is None:
+            raise HistoryConflict()
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.statement_bindings = {
+        (tenant, 'service', 'forum'): StatementBinding(
+            'forum', SimpleNamespace(tenant=str(tenant), production_ready=True),
+            owner_chain_floors=SimpleNamespace(read=read, advance=advance)),
+    }
+    app.state.statement_slots = asyncio.Semaphore(2)
+    app.state.rate_limiter = SimpleNamespace(allow=lambda *args: True)
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[require_matched_tenant] = lambda: eligible
+    path = '/acl/sociacl/statements'
+    read_path = path + '/forum/owner-chain-floor-read'
+    advance_path = path + '/forum/owner-chain-floor-advance'
+    body = {'principal': 'owner', 'expectedPrev': None, 'next': floor.to_json()}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://owner') as client:
+        assert (await client.post(read_path.replace('/forum/', '/other/'), json={'principal': 'owner'})).status_code == 403
+        eligible = uuid4()
+        assert (await client.post(read_path, json={'principal': 'owner'})).status_code == 403
+        eligible = tenant
+        assert (await client.post(advance_path, json=body)).status_code == 403
+        actor.scopes = ['acl:statements:write']
+        assert (await client.post(read_path, json={'principal': 'owner'})).status_code == 403
+        actor.scopes = ['acl:statements:read', 'acl:statements:write']
+        assert (await client.post(read_path, json={'principal': 'owner', 'tenant': str(uuid4())})).status_code == 400
+        assert (await client.post(advance_path, json={**body, 'next': {**floor.to_json(), 'minSeq': True}})).status_code == 400
+        assert not calls
+        reply = await client.post(read_path, json={'principal': 'owner'})
+        assert reply.json() == {'floor': floor.to_json()}
+        assert reply.headers['cache-control'] == 'private, no-store'
+        assert (await client.post(read_path, json={'principal': 'missing'})).json() == {'floor': None}
+        batched = read_path.replace('floor-read', 'floors-read')
+        assert (await client.post(batched, json={'principals': ['owner', 'owner']})).status_code == 400
+        assert (await client.post(batched, json={'principals': ['missing', 'owner']})).json() == {
+            'floors': [None, floor.to_json()],
+        }
+        assert (await client.post(advance_path, json=body)).status_code == 409
+        assert (await client.post(advance_path, json={**body, 'expectedPrev': floor.to_json()})).json() == {'ok': True}

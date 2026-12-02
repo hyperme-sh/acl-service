@@ -2,7 +2,8 @@
 from sqlalchemy import create_engine
 
 from acl_service.infrastructure.authority_checkpoint import authority_digest
-from acl_service.infrastructure.postgres_history_store import _Connection, scope_name
+from acl_service.infrastructure.forum_owner_chain_floor import FLOOR_TABLES
+from acl_service.infrastructure.postgres_history_store import PostgresHistoryStore, _Connection, scope_name
 from uuid import UUID
 
 
@@ -31,8 +32,23 @@ def provision_empty_statement_source(url, *, history_schema, checkpoint_schema, 
     tables = (
         'CREATE TABLE statement_scopes (scope TEXT PRIMARY KEY, revision BIGINT NOT NULL CHECK(revision>=0), nonce BYTEA NOT NULL, document BYTEA NOT NULL)',
         'CREATE TABLE freshness.statement_checkpoints (scope TEXT PRIMARY KEY, digest BYTEA NOT NULL)',
+        *FLOOR_TABLES,
     )
     _provision_empty_source(url, history_schema, checkpoint_schema, tenant, source, tables, before_commit)
+
+
+def install_statement_owner_chain_floors(url, *, history_schema, checkpoint_schema, tenant, source):
+    """Add floor storage to an existing protected statement source as its schema owner."""
+    store = PostgresHistoryStore(url, history_schema=history_schema, checkpoint_schema=checkpoint_schema,
+                                 tenant=tenant, source=source, statements=True)
+    try:
+        with store._transaction(write=False) as db:
+            # Refuse partial or duplicate installation instead of recreating a
+            # missing side after a volume or restore error.
+            for sql in FLOOR_TABLES:
+                db.execute(sql)
+    finally:
+        store.close()
 
 
 def _provision_empty_source(url, history_schema, checkpoint_schema, tenant, source, tables, before_commit):
