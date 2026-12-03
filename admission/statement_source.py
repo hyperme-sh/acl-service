@@ -388,8 +388,11 @@ class StatementSource:
                 doc["rows"] = [row for row in doc["rows"] if row["record"].get("owner") not in principals
                                and not (row["kind"] in ("see", "post") and row["record"].get("accessor") in principals)]
                 if "delegationRows" in doc:
-                    doc["delegationRows"] = [row for row in doc["delegationRows"]
-                                             if row["record"]["principal"] not in principals]
+                    verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
+                                                trust_at=lambda _: doc["policy"], clock=self.clock)
+                    doc["delegationRows"] = json.loads(verifier._run_verifier(owner, at, retireDelegations={
+                        "rows": doc["delegationRows"], "principals": sorted(principals),
+                    }))
                 github_run = run["run"]
                 run.clear()
                 run.update(state="retiring", until=until, run=github_run, owner=owner, forums=forums,

@@ -6,6 +6,18 @@ import {objectPrincipal, parseAgentDelegation, parseAgentRevocation, resolveStor
   verifySignedAt, historyState, verifyKeySignature} from 'sociacl-ids';
 
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
+const forumNonce = forum => createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', forum]))
+  .digest('hex').slice(0, 32);
+
+export function retireDelegationRows(rows, principals) {
+  const retiring = new Set(principals);
+  const discarded = new Set(rows.filter(row => row.kind === 'delegation' &&
+       (retiring.has(row.record.principal) || retiring.has(row.record.agent)))
+    .map(row => take(parseAgentDelegation(row.record)).id));
+  return rows.filter(row => row.kind === 'delegation'
+    ? !discarded.has(take(parseAgentDelegation(row.record)).id)
+    : !retiring.has(row.record.principal) && !discarded.has(row.record.delegationId));
+}
 
 // Called only with the adapter's complete, checkpoint-protected owner histories.
 // This verifies journal admission, not agent possession or object authorization.
@@ -13,8 +25,6 @@ export function delegationGraph(accounts, contextFor, now, graph) {
   const url = new URL(graph.audience);
   if (url.protocol !== 'https:' || url.origin !== graph.audience) throw Error('bad-audience');
   const forumOwner = graph.forum === undefined ? undefined : take(objectPrincipal(graph.forum));
-  const noncePrefix = forumOwner === undefined ? undefined : createHash('sha256')
-    .update(JSON.stringify(['s3rch-squad-enrollment-v1', graph.forum])).digest('hex').slice(0, 32);
   const rotations = forumOwner === undefined ? null : ownerRotations(accounts,
     {rows: graph.statements, candidates: [], statementOnly: true}).byPrincipal;
   const ownerContext = {now, policy: {clockSkewSeconds: 0}};
@@ -35,21 +45,43 @@ export function delegationGraph(accounts, contextFor, now, graph) {
     history.accounts.push({principal, rotations: ownerHead?.rotations ?? account.rotations,
       revocations: account.ownRevokes, genesisEpubBindings: [account.genesis]});
   }
+  const forumOwners = new Map();
+  const currentForumOwners = new Map();
   if (rotations) {
-    const owner = resolved.get(forumOwner);
-    if (!owner) throw Error('unknown-forum-owner');
-    requireCurrentParentOwner(graph.statements.filter(row => row?.soul === graph.forum), graph.forum, forumOwner,
-      row => take(verifyOwnerObjectRecord(row.record, owner.ownerHead.rotations, ownerContext)));
+    const owned = new Map();
+    for (const row of graph.statements) {
+      if (row.kind !== 'object' || typeof row.soul !== 'string' || !row.soul.startsWith('forum_')) continue;
+      const prior = owned.get(row.soul) ?? [];
+      prior.push(row);
+      owned.set(row.soul, prior);
+    }
+    if (!resolved.has(forumOwner)) throw Error('unknown-forum-owner');
+    if (!owned.has(graph.forum)) throw Error('missing-parent-owner');
+    for (const [forum, rows] of owned) {
+      const principal = take(objectPrincipal(forum));
+      const owner = resolved.get(principal);
+      if (!owner) throw Error('unknown-forum-owner');
+      const prefix = forumNonce(forum);
+      if (forumOwners.has(prefix)) throw Error('duplicate-forum-binding');
+      forumOwners.set(prefix, principal);
+      try {
+        requireCurrentParentOwner(rows, forum, principal,
+          row => take(verifyOwnerObjectRecord(row.record, owner.ownerHead.rotations, ownerContext)));
+        currentForumOwners.set(prefix, principal);
+      } catch (error) {
+        if (forum === graph.forum) throw error;
+      }
+    }
   }
-  const parse = envelope => {
+  const parse = (envelope, candidate) => {
     if (!envelope || Object.keys(envelope).sort().join() !== 'kind,record') throw Error('bad-envelope');
     const parser = {delegation: parseAgentDelegation, revocation: parseAgentRevocation}[envelope.kind];
     if (!parser) throw Error('unsupported-record');
     const parsed = take(parser(envelope.record)), record = parsed.delegation ?? parsed.revocation;
     if (record.issuedAt > now || (envelope.kind === 'delegation' && record.audience !== graph.audience))
       throw Error('bad-authority');
-    if (forumOwner !== undefined && (record.principal !== forumOwner ||
-        (envelope.kind === 'delegation' && !record.nonce.startsWith(noncePrefix))))
+    const owners = candidate ? currentForumOwners : forumOwners;
+    if (rotations && envelope.kind === 'delegation' && owners.get(record.nonce.slice(0, 32)) !== record.principal)
       throw Error('wrong-forum');
     return {kind: envelope.kind, record, bytes: parsed.bytes, id: parsed.id};
   };
@@ -79,7 +111,7 @@ export function delegationGraph(accounts, contextFor, now, graph) {
       take(verifyKeySignature(historical.key, row.record.sig, row.bytes));
     }
   };
-  const held = graph.rows.map(parse), proposed = graph.candidates.map(parse);
+  const held = graph.rows.map(row => parse(row, false)), proposed = graph.candidates.map(row => parse(row, true));
   held.forEach(row => verify(row, false));
   proposed.forEach(row => verify(row, true));
   const delegations = new Map();
