@@ -636,6 +636,47 @@ image. Signature checks and current-history/checkpoint fences remain enforced by
 the source on every operation. Package-only environments without that bundle
 cannot activate this setting. Configuration changes require a service restart.
 
+### First-time SEA enrollment for TEST Squad signup
+
+The s3r.ch TEST backend can call `POST /api/v1/acl/sociacl/statements/{scope}/test-signup`
+after it verifies the browser's wallet sign-in and binds the request to that
+session's wallet. The browser signs the enrollment with its new SEA key. The
+backend uses its existing service credential with `acl:statements:test-signup`
+and the matching tenant header. Statement read and write permissions do not
+confer enrollment authority. Keep the backend credential out of the browser.
+
+Enrollment is opt-in on the existing PostgreSQL owner-chain statement binding
+with `delegationAudience` set to `https://test.s3r.ch`. Add `testSignup` with
+`kid` and `signingKeyFile` for the existing private TEST P-256 signing key. The
+witness must match that key in the scope's current pinned trust policy. The
+existing ACL owner preparation grants insert access to the history account and
+ciphertext checkpoint tables for this binding. Apply this configuration only to
+the TEST tenant and the s3r.ch TEST backend's service subject.
+
+The JSON body contains `wallet` (the lowercase address from the verified
+session), `principal`, `genesis` (the unsigned-by-witness `genesis-epub` record
+with `keySig`), `nonce` (32 random bytes as lowercase hex), `expiresAt` (up to
+60 seconds ahead as a Unix timestamp), and `signature` (the compact SEA key
+signature). The possession proof signs these length-prefixed fields in order:
+
+```text
+acl-service-history-enrollment-v1
+s3rch-test-signup-v1:https://test.s3r.ch:{tenant}:{scope}:{wallet}
+{principal}
+{nonce}
+{expiresAt}
+{genesis link ID}
+```
+
+The genesis link ID is the SociACL hash of the canonical genesis signed
+fields. It is independent of the witness attestation. ACL verifies both SEA
+signatures, adds the configured TEST attestation, and commits the new account
+and the wallet binding with the existing source checkpoints. An authorized
+retry with the same wallet, principal and signed genesis returns
+`{"created":false}`. A different key for a registered wallet conflicts. The
+next statement snapshot includes the newly enrolled account. The source's
+existing account and snapshot limits still apply.
+
 `MediaSource.consume_allocation` is the internal atomic consumption boundary for
 new media allocations. Its trusted adapter supplies a configured signature
 verifier bound to issuer, source, tenant and policy; request JSON cannot supply

@@ -38,14 +38,14 @@ def prepare_statement_source(owner_url, bindings_file, *, runtime_role, tenant, 
             elif count != 2 or not owned:
                 raise ValueError('Statement schemas must be absent or both owned by the migration role')
             PostgresHistoryStore(None, migration_engine=engine, statements=True, read_snapshot=True, **spec)
-            _grant_statement_runtime(lock, source, runtime_role)
+            _grant_statement_runtime(lock, source, runtime_role, test_signup=binding.test_signup is not None)
             if current is not None:
                 current()
     finally:
         engine.dispose()
 
 
-def _grant_statement_runtime(db, source, runtime_role):
+def _grant_statement_runtime(db, source, runtime_role, *, test_signup=False):
     quote = db.dialect.identifier_preparer.quote_identifier
     role = quote(runtime_role)
     history, checkpoint = (quote(name) for name in (source.history_schema, source.checkpoint_schema))
@@ -61,3 +61,5 @@ def _grant_statement_runtime(db, source, runtime_role):
         GRANT INSERT, UPDATE ON {history}.history_head_floors, {history}.statement_scopes,
             {checkpoint}.statement_checkpoints TO {role};
     """)
+    if test_signup:
+        db.exec_driver_sql(f'GRANT INSERT ON {history}.history_accounts, {checkpoint}.ciphertext_heads TO {role}')

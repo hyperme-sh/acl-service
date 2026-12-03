@@ -9,7 +9,7 @@ import {statementGraph} from './statement-graph.mjs';
 import {delegationGraph} from './delegation-graph.mjs';
 import {
   checkRotationPublish, historyState, lengthPrefixed, linkId, resolveCurrentKey, MAX_RESOLUTION_INPUT, resolveStoreAccount, resolveWalletLink, verifyKeySignature,
-  verifyOidcLink, verifyRevoke, verifyWalletLink, objectPrincipal, verifyObjectRecord,
+  verifyOidcLink, verifyRevoke, verifyWalletLink, objectPrincipal, verifyObjectRecord, verifyGenesisEpubRequest,
 } from 'sociacl-ids';
 
 function requireResult(result) {
@@ -17,7 +17,16 @@ function requireResult(result) {
   return result.value;
 }
 
-function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer}) {
+function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup}) {
+  if (testSignup === true) {
+    const binding = requireResult(verifyGenesisEpubRequest(genesis, principal, genesis.issuedAt, trust.policy));
+    const message = requireResult(lengthPrefixed([
+      'acl-service-history-enrollment-v1', grant.authority, principal, grant.nonce,
+      String(grant.expires_at), requireResult(linkId({...binding, attest: 'request'})),
+    ]));
+    requireResult(verifyKeySignature(principal, signature, message));
+    return;
+  }
   const accounts = new Map();
   const wallets = new Map();
   const revokes = new Map();

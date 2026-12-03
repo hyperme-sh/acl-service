@@ -18,15 +18,19 @@ class RelationalHistoryStore:
         with self._transaction(write=True, before_commit=before_commit) as db:
             if before_commit is not None:
                 before_commit()
-            inserted = db.execute(
-                "INSERT INTO history_accounts VALUES (?, ?) ON CONFLICT(principal) DO NOTHING",
-                (principal, genesis),
-            )
-            if inserted.rowcount != 1:
-                raise HistoryConflict("principal already enrolled")
-            if self.require_authority_checkpoint:
-                db.executemany("INSERT INTO freshness.ciphertext_heads VALUES(?,?,0,?)",
-                               [(principal, kind, hashlib.sha256(b"").digest()) for kind in ("recovery", "wraps")])
+            self._insert_genesis(db, principal, genesis)
+
+    def _insert_genesis(self, db, principal: str, genesis: bytes) -> None:
+        """Insert verified genesis and its initial checkpoints in the current transaction."""
+        inserted = db.execute(
+            "INSERT INTO history_accounts VALUES (?, ?) ON CONFLICT(principal) DO NOTHING",
+            (principal, genesis),
+        )
+        if inserted.rowcount != 1:
+            raise HistoryConflict("principal already enrolled")
+        if self.require_authority_checkpoint:
+            db.executemany("INSERT INTO freshness.ciphertext_heads VALUES(?,?,0,?)",
+                           [(principal, kind, hashlib.sha256(b"").digest()) for kind in ("recovery", "wraps")])
 
     def append(self, principal: str, expected_revision: int, entry: bytes, *,
                authority_revision: int | None = None, verified_rotation: int | None = None,
