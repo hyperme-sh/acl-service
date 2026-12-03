@@ -115,7 +115,8 @@ async def contact_operation(operation: str, request: Request,
                     raise HTTPException(503, 'Contact enrollment unavailable')
                 registry = next(iter(candidates.values()))
                 owner_run = {key: run[key] for key in ('run', 'generation')}
-                actors, trust = await asyncio.to_thread(registry.test_signup_actors, binding.signup_scope, owner_run, guard)
+                work = asyncio.create_task(asyncio.to_thread(registry.test_signup_actors, binding.signup_scope, owner_run, guard))
+                actors, trust = await connected_result(request, work, stopped)
                 if reader not in actors or body.get('owner', reader) not in actors or trust is None:
                     raise HTTPException(403, 'Contact actor refused')
                 options.update(run_actors=actors, run_trust=trust)
