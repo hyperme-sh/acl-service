@@ -10,6 +10,7 @@ from auth_service.schemas import AuthMeResponse
 from controlplane_identity.nightly import current_binding
 from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.device_transfer import request_value, wallet_request_value
+from acl_service.wallet_journal import require_wallet_journal_active
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.interfaces.api.contact_routes import connected_result
 from acl_service.interfaces.api.private_wrap_routes import PRIVATE, refused
@@ -42,6 +43,7 @@ async def device_transfer(action: str, request: Request,
     stopped, work = threading.Event(), None
     def guard():
         if stopped.is_set(): raise HistoryConflict('transfer request expired')
+        require_wallet_journal_active()
         check_scope(tenant, user.sub)
     try:
         async with asyncio.timeout(12):

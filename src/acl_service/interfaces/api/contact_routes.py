@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from acl_service.deps import get_current_user, require_matched_tenant
+from acl_service.wallet_journal import require_wallet_journal_active
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.infrastructure.contact_journal import LIMITS, PRINCIPAL
 from acl_service.interfaces.api.signed_store_routes import _unique_fields, _invalid_constant
@@ -68,6 +69,7 @@ async def contact_operation(operation: str, request: Request,
     stopped, work = threading.Event(), None
     def guard():
         if stopped.is_set(): raise HistoryConflict('contact request expired')
+        require_wallet_journal_active()
     try:
         async with asyncio.timeout(1.5):
             if (request.headers.get('content-type','').split(';')[0].strip().lower() != 'application/json'

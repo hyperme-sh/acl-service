@@ -7,7 +7,8 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from controlplane_identity.nightly import admitted_run
+from controlplane_identity.nightly import admitted_run, current_binding
+from acl_service.domain.history_store import HistoryConflict
 
 PROOF = re.compile(r"([A-Za-z0-9_-]{1,4096})\.([a-f0-9]{64})")
 HEXDIGEST = re.compile(r"[a-f0-9]{64}")
@@ -71,7 +72,15 @@ def verified_wallet_binding(token, key, deployed_scope, path, method, now):
     return {
         "version": 1, "run": value["run"], "generation": value["generation"],
         "operation": value["request"], "scope": deployed_scope, "wallet_journal": True,
+        "wallet_expires_at": value["expiresAt"],
     }
+
+
+def require_wallet_journal_active():
+    binding = current_binding()
+    if binding is not None and binding.get("wallet_journal") is True:
+        if time.time() >= binding["wallet_expires_at"]:
+            raise HistoryConflict("wallet journal proof expired")
 
 
 class WalletJournalMiddleware:

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from auth_service.schemas import AuthMeResponse
 from controlplane_identity.nightly import current_binding
 from acl_service.deps import get_current_user, require_matched_tenant
+from acl_service.wallet_journal import require_wallet_journal_active
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.keyring_store import StoreRejected
 from acl_service.infrastructure.forum_commit import REQUEST_SECONDS
@@ -126,6 +127,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     work = None
     def guard():
         if stopped.is_set(): raise HistoryConflict("request expired")
+        require_wallet_journal_active()
     try:
         async with asyncio.timeout(1.5):
             if request.headers.get("content-type", "").split(";")[0] != "application/json" or request.headers.get("content-encoding", "identity") != "identity":
