@@ -1,4 +1,4 @@
-import {authorizeAppObjectAppend, requireCurrentParentOwner} from "./app-object-policy.mjs";
+import {authorizeAppObjectAppend, authorizeForumContributorAppend, requireCurrentParentOwner} from "./app-object-policy.mjs";
 import {enforceStatementQuota} from './statement-quota.mjs';
 // Uses the same authenticated identity contexts as recovery admission.
 import {resolveStoreAccount, verifyObjectRecord, verifySeeGrant, verifyPostGrant,
@@ -95,7 +95,12 @@ export function statementGraph(accounts, contextFor, now, graph) {
     const child = proposed.find(row => row.record.object.startsWith('room_'));
     requireCurrentParentOwner([...held, ...proposed], child.record.object, child.record.owner, verifyStatement, 'missing-room-owner');
   }
-  if (graph.statementOnly) authorizeAppObjectAppend(proposed, held, allowed, now);
+  if (graph.statementOnly) {
+    if (ownerChain && graph.forumUpdate === undefined && proposed.some(row => row.record.object === graph.forum)) {
+      authorizeForumContributorAppend(proposed, held, graph.forum, forumOwner,
+        principal => accounts.has(principal), now, verifyStatement);
+    } else authorizeAppObjectAppend(proposed, held, allowed, now);
+  }
   if (graph.forumUpdate !== undefined) {
     const update = graph.forumUpdate;
     const {tenant, forumId, principal, botId, assignmentId, sessionId, taskId, deliveryId,
@@ -120,7 +125,7 @@ export function statementGraph(accounts, contextFor, now, graph) {
     if (!seen.has(key)) { seen.add(key); novel.push(row); }
   }
   if (graph.statementOnly && novel.length)
-    enforceStatementQuota(held, novel, proposed[0].record.owner, accounts.keys());
+    enforceStatementQuota(held, novel, proposed[0].record.owner, accounts.keys(), ownerChain ? graph.forum : undefined);
   const rows = [...held, ...novel].map(({kind, soul, record}) => ({kind, soul, record}));
   const retainedRows = ownerChain ? [...rotations.retained, ...rows] : rows;
   if (retainedRows.length > 1024) throw Error('graph-capacity');

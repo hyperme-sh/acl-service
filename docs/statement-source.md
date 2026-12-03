@@ -90,15 +90,15 @@ history fence: at most min(128, floor(512 / enrolled principals)) statement
 object/see rows and min(256 KiB, floor(2 MiB / enrolled principals)) encoded bytes.
 Expired and cancelled rows still count. Verified duplicate-only retries consume
 no additional share. Administrative forum/grant records use the separately
-bounded operator path. Identity enrollment changes the denominator and therefore
+bounded operator path except for the contributor pair below. Identity enrollment changes the denominator and therefore
 invalidates old fences; existing rows are never discarded to reclaim capacity.
 
 ## Signed rooms under the fixed forum
 
 The same append boundary admits `room_` objects owned by a currently enrolled
 principal with both direct see and post on the provisioned parent forum. This
-adds application objects within the existing scope; it cannot create a scope,
-bootstrap a forum, enroll an identity or change parent grants. Object ownership,
+adds application objects within the existing scope. The room operation cannot create
+a scope, bootstrap a forum, enroll an identity or change parent grants. Object ownership,
 room see grants and room post grants remain owner-signed. A room grant must have
 an existing or same-append signed ownership record. Active see recipients must
 currently see the parent; active post recipients must also currently post there.
@@ -112,6 +112,22 @@ covers all identity and parent authority checks. Consumers must check current
 parent see/post as well as current room rights on every message read/write; a
 child grant never bypasses revoked parent membership. This extension does not
 make rooms public or add a room discovery endpoint.
+
+## Squad contributor admission
+
+For an owner-chain forum, the existing private append accepts exactly one
+positive `see` grant and one positive `post` grant for the same enrolled
+contributor on that bound forum. Both rows must be signed by its current owner
+key. The source requires an existing ownership row that verifies with the
+current key. Both grants use the same issuance time, at most 60 seconds old,
+and expire exactly 24 hours after issuance. A competing retained row at the
+same or a newer HAM state refuses the write. An identical signed retry within
+the signing window preserves the fence.
+
+Parent contributor rows share the owner's retained row and byte quota. The
+operation uses the existing tenant, service subject, scope and graph fence.
+It does not create a forum, enroll accounts, admit owner rotations or
+cancellations, or combine contributor grants with child rows or Plane updates.
 
 ## Guarded forum update retention
 
