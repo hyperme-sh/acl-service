@@ -101,7 +101,11 @@ async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
     from acl_service.interfaces.api import contact_routes
 
     app, source = setup()
-    app.state.contact_bindings = {(TENANT, 'reader'): ContactBinding(None, source)}
+    app.state.contact_bindings = {(TENANT, 'reader'): ContactBinding(None, source, 'signup')}
+    registry = Mock()
+    registry.test_signup_actor.side_effect = lambda scope, actor, run, guard: (
+        scope == 'signup' and actor == OWNER and run == {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64})
+    app.state.statement_bindings = {(TENANT, 'signup', 'signup'): SimpleNamespace(source=registry, test_signup=True)}
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
         sub='reader', scopes=['acl:identity:contacts:run'])
     state = None
@@ -110,7 +114,8 @@ async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://unit') as client:
         url = '/acl/sociacl/contacts/read'
         assert (await client.post(url, json=request)).status_code == 403
-        state = {'scope': {'suite': 's3rch-device-transfer', 'tenant': str(TENANT), 'identities': {'sea': [OWNER]}}}
+        state = {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64,
+                 'scope': {'suite': 's3rch-device-transfer', 'tenant': str(TENANT)}}
         assert (await client.post(url, json={**request, 'reader': 'c' * 43 + '.' + 'd' * 43})).status_code == 403
         source.read.assert_not_called()
         assert (await client.post(url, json=request)).status_code == 200

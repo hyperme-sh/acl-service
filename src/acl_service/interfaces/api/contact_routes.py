@@ -23,6 +23,7 @@ router = APIRouter(prefix='/acl/sociacl/contacts', tags=['SociACL'])
 class ContactBinding:
     principal: str | None
     source: object
+    signup_scope: str | None = None
 
 
 async def connected_result(request, work, stopped):
@@ -97,11 +98,23 @@ async def contact_operation(operation: str, request: Request,
                 raise HTTPException(400,'Invalid contact request') from exc
             reader = binding.principal
             if scoped:
-                actors = run['scope']['identities'].get('sea', [])
                 reader = body['reader']
-                if (type(reader) is not str or reader not in actors or
-                        (operation != 'config' and body['owner'] not in actors)):
+                if type(reader) is not str or PRINCIPAL.fullmatch(reader) is None or not binding.signup_scope:
                     raise HTTPException(403, 'Contact actor refused')
+                candidates = {
+                    id(item.source): item.source
+                    for (source_tenant, _, scope), item in (request.app.state.statement_bindings or {}).items()
+                    if source_tenant == tenant and scope == binding.signup_scope and item.test_signup
+                }
+                if len(candidates) != 1:
+                    raise HTTPException(503, 'Contact enrollment unavailable')
+                registry = next(iter(candidates.values()))
+                owner_run = {key: run[key] for key in ('run', 'generation')}
+                actors = {reader, body.get('owner', reader)}
+                for actor in actors:
+                    admitted = await asyncio.to_thread(registry.test_signup_actor, binding.signup_scope, actor, owner_run, guard)
+                    if not admitted:
+                        raise HTTPException(403, 'Contact actor refused')
             args=(str(tenant),reader,body.get('owner'),body.get('kind'),body['evaluatedAt'])
             if operation=='config':
                 work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),reader,body['evaluatedAt'],guard))
