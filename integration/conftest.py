@@ -10,8 +10,13 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 import runpy
 from pathlib import Path
-runpy.run_path(str(Path(__file__).resolve().parents[1] / 'tests/historical_db_fixture.py'))
-from controlplane_db.migrations import upgrade
+
+schema = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tests/db_schema.py"))
+
+
+def upgrade(url):
+    with schema["checkout"](Path(__file__).resolve().parents[1] / "uv.lock") as source:
+        schema["run_upgrade"](url, source)
 
 
 @pytest.fixture(scope="session")

@@ -1516,12 +1516,10 @@ an admission, including introspection results. No paid-router scope is granted.
 Standalone wheel consumers use the current public dependency graph from the
 matching source archive:
 `bash scripts/install-qualified.sh /path/to/venv/bin/python /path/to/acl_service.whl`.
-The installer exports the recorded `uv.lock`, applies the explicit project
-overrides, and resolves the application dependencies from their public sources.
-It does not install the archived dependency-wheel fixtures. CI uses this same
-installer before running the external-wheel contracts. Container/source consumers
-retain the recorded `uv.lock` and explicit project overrides. Running TEST
-services continue to follow the moving GHCR channel.
+The installer installs the frozen runtime dependencies from `uv.lock` and the
+provided application wheel. The external-wheel contracts use the same installer.
+Container and source builds use the recorded lock. Running TEST services follow
+the moving GHCR channel.
 
 ### Dedicated ACL database
 

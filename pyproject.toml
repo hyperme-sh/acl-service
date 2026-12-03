@@ -9,16 +9,16 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.13"
 dependencies = [
-    "controlplane-api @ git+https://github.com/hyperme-sh/controlplane-api.git@0813448d067d59a0cc8fa2d144d85ddfde465af4",
-    "auth-service @ git+https://github.com/hyperme-sh/auth-service.git@5db7eb7753d61831e709910c0c940524209c32a7",
-    "controlplane-core @ git+https://github.com/hyperme-sh/controlplane-core.git@d5e658e1a139b58718a1dc1a5a532efd63d4f01c",
-    "controlplane-db @ git+https://github.com/hyperme-sh/controlplane-db.git@907b9390b3d68aa67903ffec849e9f1d64c17f1f",
-    "controlplane-events @ git+https://github.com/hyperme-sh/controlplane-events.git@41bac4f366eeeedae47a0ada18d89f3dee1ca608",
+    "controlplane-api @ git+https://github.com/hyperme-sh/controlplane-api.git@v0.23.0",
+    "auth-service @ git+https://github.com/hyperme-sh/auth-service.git@v0.2.5",
+    "controlplane-core @ git+https://github.com/hyperme-sh/controlplane-core.git@v0.1.2",
+    "controlplane-db @ git+https://github.com/hyperme-sh/controlplane-db.git@v0.1.0",
+    "controlplane-events @ git+https://github.com/hyperme-sh/controlplane-events.git@v0.1.2",
     "casbin>=1.36.0",
     "casbin-sqlalchemy-adapter>=1.4.0",
     "cryptography>=46.0.0",
-    "spanopticon-models @ git+https://github.com/hyperme-sh/controlplane-models.git@9a9bbb20c2e0cd41febf3233ce7a48fe17a84b04",
-    "controlplane-identity @ git+https://github.com/hyperme-sh/controlplane-identity.git@14355f230e15a5acf3b1283e87d5f65aceff35ba",
+    "spanopticon-models @ git+https://github.com/hyperme-sh/controlplane-models.git@v0.2.0",
+    "controlplane-identity @ git+https://github.com/hyperme-sh/controlplane-identity.git@v0.15.0",
 ]
 
 [dependency-groups]
@@ -46,4 +46,3 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.uv]
-override-dependencies = ["controlplane-events @ git+https://github.com/hyperme-sh/controlplane-events.git@41bac4f366eeeedae47a0ada18d89f3dee1ca608", "controlplane-identity @ git+https://github.com/hyperme-sh/controlplane-identity.git@14355f230e15a5acf3b1283e87d5f65aceff35ba"]

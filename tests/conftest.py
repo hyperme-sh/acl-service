@@ -13,9 +13,9 @@ from auth_service.deps import get_current_tenant, get_current_user
 from auth_service.schemas import AuthMeResponse
 import runpy
 from pathlib import Path
-runpy.run_path(str(Path(__file__).resolve().parents[1] / 'tests/historical_db_fixture.py'))
-from controlplane_db.migrations import upgrade
 from testcontainers.postgres import PostgresContainer
+
+schema = runpy.run_path(str(Path(__file__).with_name("db_schema.py")))
 
 Seed = namedtuple("Seed", ["ta", "tb"])
 
@@ -51,8 +51,14 @@ def postgres_sync_url(postgres_container: PostgresContainer) -> str:
 
 
 @pytest.fixture(scope="session")
-def migrated_sync_url(postgres_sync_url: str) -> str:
-    upgrade(postgres_sync_url)
+def db_owner_source():
+    with schema["checkout"](Path(__file__).resolve().parents[1] / "uv.lock") as source:
+        yield source
+
+
+@pytest.fixture(scope="session")
+def migrated_sync_url(postgres_sync_url: str, db_owner_source) -> str:
+    schema["run_upgrade"](postgres_sync_url, db_owner_source)
     from acl_service.migrate import install
     engine=create_engine(postgres_sync_url)
     try:install(engine)

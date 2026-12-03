@@ -12,7 +12,7 @@ from acl_service.infrastructure.witness_signer import WitnessKey, WitnessRejecte
 from acl_service.infrastructure.witness_policy_repo import (
     PostgresWitnessPolicyWriter, PostgresWitnessSigningPolicyReader, read_policy,
 )
-from controlplane_db import migrations
+from db_schema import assert_downgrade_refused
 from test_keyring_state_repo import state_url, state_engine  # noqa: F401
 
 
@@ -127,14 +127,12 @@ def test_invalid_revision_does_not_create_state(engine, revision):
     assert read_policy(engine) is None
 
 
-def test_downgrade_refuses_even_an_empty_trusted_policy(engine):
+def test_downgrade_refuses_even_an_empty_trusted_policy(engine, db_owner_source):
     install(engine, 1, [])
-    from pathlib import Path
-    from alembic import command
-    from sqlalchemy.exc import DBAPIError
-    root = Path(migrations.__file__).with_name("migration_chains")
-    with pytest.raises(DBAPIError, match="cannot discard SociACL witness policy history"), engine.begin() as db:
-        command.downgrade(migrations._config(root, "platform", db), "platform_0055_sociacl_keyring")
+    assert_downgrade_refused(
+        engine, db_owner_source, "platform_0055_sociacl_keyring",
+        "cannot discard SociACL witness policy history",
+    )
 
 
 def test_policy_removal_waits_for_in_flight_signing(engine, monkeypatch):
