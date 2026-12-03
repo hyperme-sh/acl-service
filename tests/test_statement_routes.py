@@ -36,6 +36,47 @@ async def test_vault_permission_reads_only_the_bound_vault_snapshot():
         assert (await client.post(path + NATIVE_VAULT_SCOPE + '/snapshot', json=body)).status_code == 403
 
 @pytest.mark.asyncio
+async def test_signup_requires_the_tenant_service_binding_and_signup_permission():
+    tenant = uuid4()
+    actor = SimpleNamespace(sub='s3rch-test', scopes=['acl:statements:write'])
+    calls = []
+    witness = object()
+
+    def enroll(scope, body, configured_witness, guard):
+        guard()
+        calls.append((scope, body, configured_witness))
+        return True
+
+    source = SimpleNamespace(tenant=str(tenant), production_ready=True, enroll_test_signup=enroll)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.statement_bindings = {
+        (tenant, actor.sub, 'forum'): StatementBinding('forum', source, test_signup=witness),
+        (tenant, actor.sub, 'other'): StatementBinding('other', source),
+    }
+    app.state.statement_slots = asyncio.Semaphore(1)
+    app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[require_matched_tenant] = lambda: tenant
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://owner') as client:
+        route = '/acl/sociacl/statements/forum/test-signup'
+        assert (await client.post(route, json={})).status_code == 403
+        actor.scopes = ['acl:statements:test-signup']
+        assert (await client.post(route.replace('/forum/', '/other/'), json={})).status_code == 403
+        actor.sub = 'browser'
+        assert (await client.post(route, json={})).status_code == 403
+        actor.sub = 's3rch-test'
+        source.tenant = str(uuid4())
+        assert (await client.post(route, json={})).status_code == 403
+        source.tenant = str(tenant)
+        assert (await client.post(route, json={'oversized': 'x' * 4096})).status_code == 413
+        assert not calls
+        result = await client.post(route, json={'body': 'forwarded'})
+        assert result.status_code == 200 and result.json() == {'created': True}
+        assert calls == [('forum', {'body': 'forwarded'}, witness)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["statement", "delegation"])
 async def test_binding_body_and_source_contract(kind):
     permissions = [f"acl:{kind}s:read", f"acl:{kind}s:write"]

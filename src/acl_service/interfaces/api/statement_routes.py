@@ -25,6 +25,7 @@ class Source(Protocol):
     production_ready: bool
     def read(self, scope, at, cancel): ...
     def append(self, scope, at, fence, rows, cancel): ...
+    def enroll_test_signup(self, scope, body, witness, cancel): ...
     def append_forum_update(self, scope, at, fence, rows, update, *, authorize_commit, cancel): ...
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class StatementBinding:
     forum_commit: Callable[[dict], Awaitable[None]] | None = None
     owner_chain_floors: PostgresForumOwnerChainFloors | None = None
     delegation_source: Source | None = None
+    test_signup: Callable[[dict, str, str, int], str] | None = None
 
 NATIVE_VAULT_SCOPE = "s3rch-native-vault"
 NATIVE_VAULT_READ = "acl:vault:statements:read"
@@ -90,9 +92,14 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     floor_advance = namespace == "statement" and operation in ("owner-chain-floor-advance", "owner-chain-floors-advance")
     floor_batch = (floor_read or floor_advance) and operation.startswith("owner-chain-floors-")
     floor_operation = floor_read or floor_advance
-    if operation not in ("snapshot", "append") and not (forum_update or floor_operation):
+    test_signup = namespace == "statement" and operation == "test-signup"
+    if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_signup):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
+    if test_signup:
+        if not binding.test_signup:
+            raise HTTPException(403, "No TEST signup binding")
+        permission = "acl:statements:test-signup"
     vault_reader = (namespace == "statement" and scope == NATIVE_VAULT_SCOPE
                     and operation == "snapshot" and NATIVE_VAULT_READ in user.scopes)
     if permission not in user.scopes and not vault_reader:
@@ -114,6 +121,8 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             data = bytearray()
             if floor_operation:
                 limit = 192 * 1024 if floor_batch else 2048
+            elif test_signup:
+                limit = 4096
             else:
                 limit = 104000 if forum_update else 70000
             async for chunk in request.stream():
@@ -123,7 +132,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
                 if floor_operation:
                     payload = _floor_request(body, advance=floor_advance, batch=floor_batch)
-                else:
+                elif not test_signup:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
                     if forum_update:
                         keys.add("update")
@@ -131,7 +140,10 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                         raise ValueError()
                     json.dumps(body, allow_nan=False)
             except (ValueError, RecursionError) as exc: raise HTTPException(400, "Invalid request") from exc
-            if floor_read:
+            if test_signup:
+                work = asyncio.create_task(asyncio.to_thread(binding.source.enroll_test_signup, scope, body, binding.test_signup, guard))
+                result = {"created": await asyncio.shield(work)}
+            elif floor_read:
                 work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.read, scope, payload, guard))
                 floors = [floor.to_json() if floor is not None else None for floor in await asyncio.shield(work)]
                 result = {"initialized": True, **({"floors": floors} if floor_batch else {"floor": floors[0]})}
@@ -166,6 +178,8 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     except HistoryConflict as exc: raise HTTPException(409, "Statement source changed") from exc
     except AdmissionRejected as exc: raise HTTPException(403, "Statement source rejected") from exc
     except StoreRejected as exc:
+        if test_signup:
+            raise HTTPException(503, "TEST signup source unavailable") from exc
         if not floor_operation:
             raise
         raise HTTPException(503, "Owner-chain floor unavailable") from exc

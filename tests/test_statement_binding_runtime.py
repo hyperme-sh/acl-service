@@ -1,11 +1,18 @@
 """Startup/storage contracts; execute in CI only."""
+import base64
 import json
 import sqlite3
+import sys
+import time
 from contextlib import closing
 from types import SimpleNamespace
 from uuid import UUID
 import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+from acl_service.domain.keyring_store import StoreRejected
 from acl_service.infrastructure.statement_bindings import CONFIG_NAME, load_statement_bindings
+from acl_service.infrastructure.witness_signer import WitnessKey
 
 TENANT = 'a5ed86d0-cb50-4404-a5ac-410aab086a82'
 
@@ -101,3 +108,44 @@ def test_postgres_binding_uses_its_protected_source_for_owner_chain_floors(confi
     binding = bindings[(UUID(TENANT), 'service', 'forum')]
     assert scope_checks == [('forum', {'forum': None, 'rotation_mode': 'owner-chain'})]
     assert binding.owner_chain_floors.store is store
+
+
+def test_signup_binding_signs_only_with_its_pinned_test_witness(configured, monkeypatch):
+    config, _, _, _ = configured
+    pem_path = config.parent / 'test-witness.pem'
+    private = ec.generate_private_key(ec.SECP256R1())
+    pem_path.write_bytes(private.private_bytes(serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    pem_path.chmod(0o600)
+    config.write_text(json.dumps({'version': 1, 'bindings': [
+        dict(tenant=TENANT, subject='s3rch-test', scope='forum', postgresFile=str(config.parent / 'postgres.json'),
+             rotationMode='owner-chain', delegationAudience='https://test.s3r.ch',
+             testSignup={'kid': 'test-genesis', 'signingKeyFile': str(pem_path)}),
+    ]}))
+    monkeypatch.setattr('acl_service.infrastructure.statement_bindings._load_verifiers', lambda *_: None)
+    monkeypatch.setitem(sys.modules, 'delegation_source',
+                        SimpleNamespace(DelegationSource=lambda *_args, **_kwargs: object()))
+    source = SimpleNamespace(tenant=TENANT, production_ready=True, store=SimpleNamespace(close=lambda: None),
+                             check_scope=lambda *_a, **_k: None)
+    bindings = load_statement_bindings({CONFIG_NAME: str(config)}, source_factory=lambda _: source)
+    binding = bindings[(UUID(TENANT), 's3rch-test', 'forum')]
+    now = int(time.time())
+    key = WitnessKey('test-genesis', now - 10, now + 60, private.public_key()).jwk()
+    sign = binding.test_signup
+    token = sign({'jwks': {'keys': [key]}}, 'principal', 'epub', now)
+    header, payload, signature = token.split('.')
+    claims = json.loads(base64.urlsafe_b64decode(payload + '==='))
+    assert claims['typ'] == 'sociacl-genesis-epub-attest-v1' and claims['iat'] == now
+    assert claims['principal'] == 'principal' and claims['epub'] == 'epub'
+    raw = base64.urlsafe_b64decode(signature + '==')
+    der = utils.encode_dss_signature(int.from_bytes(raw[:32], 'big'), int.from_bytes(raw[32:], 'big'))
+    private.public_key().verify(der, (header + '.' + payload).encode('ascii'), ec.ECDSA(hashes.SHA256()))
+    for keys in ([], [key, key], [key | {'x': 'wrong-key'}], [key | {'notAfter': now - 1}]):
+        with pytest.raises(StoreRejected):
+            sign({'jwks': {'keys': keys}}, 'principal', 'epub', now)
+
+    for invalid in (b'a' * 8193, ec.generate_private_key(ec.SECP384R1()).private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())):
+        pem_path.write_bytes(invalid)
+        with pytest.raises(RuntimeError, match='^Invalid statement source binding configuration$'):
+            load_statement_bindings({CONFIG_NAME: str(config)}, source_factory=lambda _: source)

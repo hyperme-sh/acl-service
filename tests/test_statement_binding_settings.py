@@ -80,6 +80,22 @@ class BindingSettingsTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 parse_settings(encode([postgres | changes]))
 
+    def test_test_signup_requires_a_single_explicit_test_witness_and_scope(self):
+        row = dict(tenant=TENANT, subject='s3rch-service', scope='forum',
+                   postgresFile='/private/forum-postgres.json', rotationMode='owner-chain',
+                   delegationAudience='https://test.s3r.ch')
+        signup = {'kid': 'test-witness', 'signingKeyFile': '/private/test-witness.pem'}
+        self.assertIsNone(parse_settings(encode([row]))[0].test_signup)
+        enabled = row | {'testSignup': signup}
+        self.assertEqual(parse_settings(encode([enabled]))[0].test_signup,
+                         ('test-witness', Path('/private/test-witness.pem')))
+        for changes in ({'delegationAudience': 'https://s3r.ch'}, {'rotationMode': 'witnessed'},
+                        {'testSignup': True}, {'testSignup': signup | {'signingKeyFile': 'relative'}}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                parse_settings(encode([enabled | changes]))
+        with self.assertRaises(ValueError):
+            parse_settings(encode([enabled, enabled | {'scope': 'alternate'}]))
+
     def test_reject_invalid_envelopes_and_duplicate_json_fields(self):
         for data in [b'{}', b'[]', b'null', b'\xff', b'{',
                      b'{"version":1,"version":1,"bindings":[]}',

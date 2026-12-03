@@ -5,8 +5,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from statement_source import StatementSource
+from statement_source import StatementSource, encoded
 from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected
+from acl_service.domain.history_store import HistoryConflict
 from acl_service.infrastructure.sqlite_history_store import SqliteHistoryStore
 from acl_service.infrastructure.initialize_ciphertext_freshness import initialize
 
@@ -48,6 +49,48 @@ class GraphContracts(unittest.TestCase):
         self.source.provision('test', self.rows['forum'], trust, f['now']+60, exclusive_grant=lambda *a: True)
         initial = self.source.read('test', f['now'])
         self.source.append('test', f['now'], initial['fence'], [self.rows['initial']], statement_only=False)
+
+    def test_test_signup_only_enrolls_the_exact_fresh_wallet_key(self):
+        scope = 'signup'
+        at, tenant = self.f['now'], self.source.tenant
+        generated = json.loads(subprocess.run(
+            ['node', 'test-signup-fixture.mjs'],
+            input=encoded({'at': at, 'tenant': tenant, 'scope': scope}),
+            stdout=subprocess.PIPE, check=True,
+        ).stdout)
+        trust = {k: self.f[k] for k in ('jwks', 'policy', 'pinnedIss')}
+        trust['jwks'] = {'keys': [*trust['jwks']['keys'], generated['jwk']]}
+        for registered_scope in (scope, 'alternate'):
+            self.source.provision(registered_scope, self.rows['forum'], trust, at + 60,
+                                  exclusive_grant=lambda *args: True)
+            # Exercise the PostgreSQL owner-chain document shape in disposable SQLite.
+            with self.store._transaction(write=True) as db:
+                held, doc = self.source._load(db, registered_scope, at)
+                doc['rotationMode'] = 'owner-chain'
+                changed = (held[0], held[1], encoded(doc))
+                db.execute('UPDATE statement_scopes SET document=? WHERE scope=?', (changed[2], registered_scope))
+                self.source._checkpoint(db, registered_scope, changed, write=True)
+        sample = generated['first']
+        body = sample['body']
+        witness = lambda *_: sample['attest']
+        old_fence = self.source.read(scope, at)['fence']
+        for changes in ({'wallet': generated['other']['body']['wallet']},
+                        {'principal': generated['other']['body']['principal']},
+                        {'expiresAt': at}, {'nonce': 'a' * 64}, {'signature': 'a' * 86}):
+            with self.subTest(changes=changes), self.assertRaises(AdmissionRejected):
+                self.source.enroll_test_signup(scope, {**body, **changes}, witness, lambda: None)
+        with self.assertRaises(AdmissionRejected):
+            self.source.enroll_test_signup('alternate', body, witness, lambda: None)
+        self.assertEqual(self.source.read(scope, at)['fence'], old_fence)
+        self.assertIsNone(self.store.read(body['principal']))
+        self.assertTrue(self.source.enroll_test_signup(scope, body, witness, lambda: None))
+        current = self.source.read(scope, at)
+        self.assertNotEqual(current['fence'], old_fence)
+        self.assertIn(body['principal'], [entry['principal'] for entry in current['snapshot']['history']['accounts']])
+        self.assertFalse(self.source.enroll_test_signup(scope, body, witness, lambda: None))
+        with self.assertRaises(HistoryConflict):
+            self.source.enroll_test_signup(scope, generated['replacement']['body'], witness, lambda: None)
+        self.assertEqual(self.source.read(scope, at), current)
 
     def test_room_cannot_bootstrap_its_parent_ownership(self):
         at = self.f['now']

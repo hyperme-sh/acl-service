@@ -27,6 +27,7 @@ class BindingSettings:
     initialize_empty_floor: bool = False
     rotation_mode: str = 'witnessed'
     delegation_audience: str | None = None
+    test_signup: tuple[str, Path] | None = None
 
 
 def _unique(pairs):
@@ -53,12 +54,12 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
             or type(value['version']) is not int or value['version'] != 1
             or not isinstance(value['bindings'], list) or not 1 <= len(value['bindings']) <= 64):
         raise ValueError('invalid configuration')
-    result, keys, stores, audiences = [], set(), {}, {}
+    result, keys, stores, audiences, signup_stores = [], set(), {}, {}, {}
     for row in value['bindings']:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
             raise ValueError('invalid binding')
-        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode', 'delegationAudience'}
+        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode', 'delegationAudience', 'testSignup'}
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
         if not isinstance(row['tenant'], str):
@@ -88,6 +89,16 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
             scope_key = (tenant, postgres_file, scope)
             if audiences.setdefault(scope_key, audience) != audience:
                 raise ValueError('conflicting forum delegation audiences')
+        test_signup = None
+        if 'testSignup' in row:
+            signup = row['testSignup']
+            if (rotation_mode != 'owner-chain' or audience != 'https://test.s3r.ch'
+                    or not isinstance(signup, dict) or set(signup) != {'kid', 'signingKeyFile'}
+                    or not isinstance(signup['kid'], str) or not re.fullmatch(r'[!-~]{1,128}', signup['kid'])):
+                raise ValueError('TEST signup requires a TEST owner-chain binding and witness')
+            test_signup = (signup['kid'], _path(signup['signingKeyFile']))
+            if signup_stores.setdefault(postgres_file, (scope, test_signup)) != (scope, test_signup):
+                raise ValueError('TEST signup requires one scope and witness per source')
         history = _path(row['historyFile']) if postgres_file is None else None
         freshness = _path(row['freshnessFile']) if postgres_file is None else None
         key = (tenant, subject, scope)
@@ -108,7 +119,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                 raise ValueError('invalid forum commit binding')
             commit = (data['origin'], data['forumId'], _path(data['credentialFile']))
         result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file,
-                                      initialize_empty, rotation_mode, audience))
+                                      initialize_empty, rotation_mode, audience, test_signup))
     return tuple(result)
 
 
@@ -190,6 +201,38 @@ def _source(binding, *, delegations=False):
         raise
 
 
+def _test_signup_witness(kid, path):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    from acl_service.domain.keyring_store import StoreRejected
+    from acl_service.infrastructure.witness_signer import WitnessKey, WitnessRejected, WitnessSigner
+
+    with _private_file(path) as stream:
+        pem = stream.read(8193)
+    if len(pem) > 8192:
+        raise ValueError('signing key too large')
+    private = load_pem_private_key(pem, password=None)
+    if not isinstance(private, ec.EllipticCurvePrivateKey) or not isinstance(private.curve, ec.SECP256R1):
+        raise ValueError('TEST signup witness requires P-256')
+
+    def sign(policy, principal, epub, issued_at):
+        try:
+            trusted = [key for key in policy['jwks']['keys'] if key.get('kid') == kid]
+            if len(trusted) != 1:
+                raise WitnessRejected()
+            key = WitnessKey(kid, trusted[0].get('notBefore'), trusted[0].get('notAfter'), private.public_key())
+            public = key.jwk()
+            if any(trusted[0].get(field) != public[field] for field in ('kty', 'crv', 'x', 'y')):
+                raise WitnessRejected()
+            return WitnessSigner(key, private).sign_verified(
+                {'typ': 'sociacl-genesis-epub-attest-v1', 'principal': principal, 'epub': epub},
+                issued_at=issued_at,
+            )
+        except WitnessRejected as exc:
+            raise StoreRejected() from exc
+    return sign
+
+
 def load_statement_bindings(environ=None, *, source_factory=None):
     env = os.environ if environ is None else environ
     configured = env.get(CONFIG_NAME)
@@ -231,6 +274,7 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                     source.store, str(binding.tenant), audience=binding.delegation_audience)
             result[(binding.tenant, binding.subject, binding.scope)] = StatementBinding(
                 binding.scope, source, forum_commit=forum_commit, delegation_source=delegation_source,
+                test_signup=_test_signup_witness(*binding.test_signup) if binding.test_signup else None,
                 owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
                 if binding.postgres_file is not None else None)
         return result

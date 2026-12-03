@@ -46,8 +46,7 @@ def forum_update(value):
 class StatementSource:
     """Provision only for a new graph admitted exclusively by this source.
 
-    No HTTP enrollment/import is provided. All identity changes must use the same
-    HistoryStore. One database belongs to one tenant; each scope fixes its forum.
+    All identity changes must use the same HistoryStore. One database belongs to one tenant; each scope fixes its forum.
     Runtime bindings require the independently stored authority checkpoint.
     """
     def __init__(self, store, tenant, *, clock=time.time, verifier=None):
@@ -183,6 +182,76 @@ class StatementSource:
             for principal, head in result["heads"].items():
                 self.store._observe_floor(db, principal, head)
             return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
+
+    def enroll_test_signup(self, scope, body, witness, cancel):
+        """Admit a new locally generated SEA key for the TEST wallet broker."""
+        if not isinstance(body, dict) or set(body) != {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}:
+            raise AdmissionRejected("invalid signup")
+        for field, pattern in (
+            ("wallet", r"0x[0-9a-f]{40}"),
+            ("principal", r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}"),
+            ("nonce", r"[0-9a-f]{64}"),
+            ("signature", r"[A-Za-z0-9_-]{86}"),
+        ):
+            if not isinstance(body[field], str) or re.fullmatch(pattern, body[field]) is None:
+                raise AdmissionRejected("invalid signup field")
+        genesis = body["genesis"]
+        if not isinstance(genesis, dict) or type(genesis.get("issuedAt")) is not int:
+            raise AdmissionRejected("invalid signup genesis")
+        at = int(self.clock())
+        expires = body["expiresAt"]
+        if type(expires) is not int or not at < expires <= at + 60:
+            raise AdmissionRejected("expired signup")
+        principal = body["principal"]
+        wallet = body["wallet"]
+        authority = f"s3rch-test-signup-v1:https://test.s3r.ch:{self.tenant}:{scope}:{wallet}"
+        grant = {"principal": principal, "authority": authority, "nonce": body["nonce"], "expires_at": expires}
+        canonical_genesis = encoded(genesis)
+
+        def guard():
+            if int(self.clock()) >= expires:
+                raise HistoryConflict("signup expired")
+            cancel()
+
+        with self.store._transaction(write=True, before_commit=guard) as db:
+            guard()
+            held, doc = self._load(db, scope, int(self.clock()))
+            expires = min(expires, doc["policyUntil"])
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("owner-chain signup scope required")
+            verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
+                                        trust_at=lambda _: doc["policy"], clock=self.clock)
+            if verifier._verify(principal, at, genesis=genesis, entries=[], grant=grant,
+                                signature=body["signature"], testSignup=True) != b"accepted":
+                raise AdmissionRejected("invalid signup proof")
+            # The scope document and account history each have an independent
+            # checkpoint. Store only a tenant-local wallet digest in the graph.
+            wallet_id = hashlib.sha256(encoded([self.tenant, wallet])).hexdigest()
+            signups = doc.setdefault("testSignups", {})
+            stored = db.execute("SELECT genesis FROM history_accounts WHERE principal=?", (principal,)).fetchone()
+            if signups.get(wallet_id) == principal and stored is not None:
+                known = _record(stored[0])
+                known.pop("attest", None)
+                if encoded(known) == canonical_genesis:
+                    return False
+            if wallet_id in signups or stored is not None:
+                raise HistoryConflict("signup already bound")
+            if not at - 300 <= genesis["issuedAt"] <= at:
+                raise AdmissionRejected("fresh genesis required")
+            attestation = witness(doc["policy"], principal, genesis["epub"], genesis["issuedAt"])
+            self.store._insert_genesis(db, principal, encoded({**genesis, "attest": attestation}))
+            # Verify the candidate graph before committing to preserve snapshot
+            # size/capacity, complete history and the established owner.
+            accounts = self._accounts(db)
+            self.verifier(accounts, doc, at, [], False)
+            signups[wallet_id] = principal
+            document = encoded(doc)
+            if len(document) > MAX_BYTES:
+                raise AdmissionRejected("statement source capacity")
+            row = (held[0] + 1, held[1], document)
+            db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
+            self._checkpoint(db, scope, row, write=True)
+        return True
 
     def append(self, scope, at, fence, rows, cancel=lambda: None, *, statement_only=True):
         return self._append(scope, at, fence, rows, cancel, statement_only=statement_only)
