@@ -21,7 +21,7 @@ class DeviceTransferSource:
         self.store, self.tenant, self.policy_at, self.clock = store, store.tenant, policy_at, clock
 
     def read(self, principal, scope, identity, binding=None, expected_revision=None, cancel=lambda: None,
-             *, wallet_proof=None):
+             *, wallet_proof=None, run_owner=None):
         # Only an explicitly configured wallet binding calls this mode. The
         # legacy per-person path remains governed by its principal allowlist.
         at = int(self.clock())
@@ -53,7 +53,10 @@ class DeviceTransferSource:
                 signup_row, doc = self._load(db, signup_scope, at)
                 signup_checkpoint = self._digest(*signup_row).hex()
                 wallet_id = hashlib.sha256(encoded([self.tenant, challenge['wallet'].lower()])).hexdigest()
-                if doc.get('rotationMode') != 'owner-chain' or doc.get('testSignups', {}).get(wallet_id) != principal:
+                signup_run = doc.get('testSignupRun')
+                if (doc.get('rotationMode') != 'owner-chain' or doc.get('testSignups', {}).get(wallet_id) != principal
+                        or run_owner is None or signup_run is None or signup_run['owner'] != run_owner
+                        or principal not in signup_run['principals']):
                     raise AdmissionRejected('transfer signup binding refused')
                 device_transfer['testSignupBinding'] = True
             runner = HistoryAdmission(self.store, grant_for=lambda _: None,

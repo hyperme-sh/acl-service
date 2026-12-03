@@ -6,6 +6,7 @@ from jwt import InvalidTokenError
 from auth_service.deps import bearer_access_token, get_access_token_claims
 from controlplane_identity.nightly import current_binding, require_original_run, require
 from controlplane_identity.nightly_http import Authority, RunMiddleware
+from acl_service.wallet_journal import WalletJournalMiddleware
 
 PATH = '/api/v1/acl/sociacl/device-transfer/'
 MEDIA = '/api/v1/acl/sociacl/media/'
@@ -43,6 +44,8 @@ def install(app):
     app.add_middleware(RunMiddleware, authority=authority,
         paths={('POST', PATH + action) for action in ('state', 'current', 'wallet-state', 'wallet-current')}
         | MEDIA_PATHS | CONTACT_PATHS | signup_paths, control_path=CONTROL)
+    app.add_middleware(WalletJournalMiddleware, key=authority.config['controllerKey'],
+                       scope=authority.config['scopes'].get('s3rch-device-transfer'))
 
 
 def check_scope(tenant, subject, scope=None):
@@ -50,7 +53,7 @@ def check_scope(tenant, subject, scope=None):
     if binding is None:
         return
     admitted = binding['scope']
-    require(str(tenant) == admitted['tenant'] and subject == admitted['subject'])
+    require(str(tenant) == admitted['tenant'] and (binding.get('wallet_journal') is True or subject == admitted['subject']))
     if scope is not None:
         require(scope['tenant'] == admitted['tenant'])
         require(all(scope[key] in admitted['origins'] for key in ('sourceOrigin', 'destinationOrigin')))

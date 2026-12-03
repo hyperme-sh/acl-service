@@ -266,18 +266,23 @@ class StatementSource:
             self._checkpoint(db, scope, row, write=True)
         return True
 
-    def test_signup_actor(self, scope, principal, run_owner, cancel):
-        """Read only the exact run's actor from the canonical signup checkpoint."""
+    def test_signup_actors(self, scope, run_owner, cancel):
+        """Authenticate the exact run's fresh public histories from the checkpoint."""
         at = int(self.clock())
         guard = lambda: self._guard(at, cancel)
         with self.store._transaction(write=False, before_commit=guard) as db:
             _, doc = self._load(db, scope, at)
             candidate = doc.get("testSignupRun")
-            allowed = (doc.get("rotationMode") == "owner-chain" and candidate is not None
-                       and candidate["owner"] == run_owner and principal in candidate["principals"])
-            if not allowed:
-                return False
-            return db.execute("SELECT 1 FROM history_accounts WHERE principal=?", (principal,)).fetchone() is not None
+            if doc.get("rotationMode") != "owner-chain" or candidate is None or candidate["owner"] != run_owner:
+                return {}
+            accounts = self._accounts(db)
+            selected = {principal: accounts.get(principal) for principal in candidate["principals"]}
+            if any(account is None or account.entries for account in selected.values()):
+                raise AdmissionRejected("fresh actor history changed")
+            return selected
+
+    def test_signup_actor(self, scope, principal, run_owner, cancel):
+        return principal in self.test_signup_actors(scope, run_owner, cancel)
 
     def append(self, scope, at, fence, rows, cancel=lambda: None, *, statement_only=True):
         return self._append(scope, at, fence, rows, cancel, statement_only=statement_only)

@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from auth_service.schemas import AuthMeResponse
+from controlplane_identity.nightly import current_binding
 from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.device_transfer import request_value, wallet_request_value
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
@@ -60,6 +61,9 @@ async def device_transfer(action: str, request: Request,
                 raise refused(403, 'Transfer refused')
             check_scope(tenant, user.sub, scope)
             options = {'wallet_proof': wallet_proof} if wallet else {}
+            run = current_binding()
+            if wallet and run is not None and run.get('wallet_journal') is True:
+                options['run_owner'] = {key: run[key] for key in ('run', 'generation')}
             work = asyncio.create_task(asyncio.to_thread(binding.source.read,
                 identity['principal'], scope, identity, transfer, revision, guard, **options))
             result = await connected_result(request, work, stopped)

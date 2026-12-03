@@ -97,6 +97,7 @@ async def contact_operation(operation: str, request: Request,
             except (ValueError,TypeError,RecursionError) as exc:
                 raise HTTPException(400,'Invalid contact request') from exc
             reader = binding.principal
+            options = {}
             if scoped:
                 reader = body['reader']
                 if type(reader) is not str or PRINCIPAL.fullmatch(reader) is None or not binding.signup_scope:
@@ -110,18 +111,17 @@ async def contact_operation(operation: str, request: Request,
                     raise HTTPException(503, 'Contact enrollment unavailable')
                 registry = next(iter(candidates.values()))
                 owner_run = {key: run[key] for key in ('run', 'generation')}
-                actors = {reader, body.get('owner', reader)}
-                for actor in actors:
-                    admitted = await asyncio.to_thread(registry.test_signup_actor, binding.signup_scope, actor, owner_run, guard)
-                    if not admitted:
-                        raise HTTPException(403, 'Contact actor refused')
+                actors = await asyncio.to_thread(registry.test_signup_actors, binding.signup_scope, owner_run, guard)
+                if reader not in actors or body.get('owner', reader) not in actors:
+                    raise HTTPException(403, 'Contact actor refused')
+                options['run_actors'] = actors
             args=(str(tenant),reader,body.get('owner'),body.get('kind'),body['evaluatedAt'])
             if operation=='config':
-                work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),reader,body['evaluatedAt'],guard))
+                work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),reader,body['evaluatedAt'],guard,**options))
             elif operation=='read':
-                work=asyncio.create_task(asyncio.to_thread(binding.source.read,*args,guard))
+                work=asyncio.create_task(asyncio.to_thread(binding.source.read,*args,guard,**options))
             else:
-                work=asyncio.create_task(asyncio.to_thread(binding.source.write,*args,body['revision'],payload,body['signature'],body['fence'],guard))
+                work=asyncio.create_task(asyncio.to_thread(binding.source.write,*args,body['revision'],payload,body['signature'],body['fence'],guard,**options))
             result=await connected_result(request,work,stopped)
             return JSONResponse(result,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     except AdmissionRejected as exc:raise HTTPException(403,'Contact source refused') from exc

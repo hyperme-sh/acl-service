@@ -103,8 +103,8 @@ async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
     app, source = setup()
     app.state.contact_bindings = {(TENANT, 'reader'): ContactBinding(None, source, 'signup')}
     registry = Mock()
-    registry.test_signup_actor.side_effect = lambda scope, actor, run, guard: (
-        scope == 'signup' and actor == OWNER and run == {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64})
+    registry.test_signup_actors.side_effect = lambda scope, run, guard: (
+        {OWNER: object()} if scope == 'signup' and run == {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64} else {})
     app.state.statement_bindings = {(TENANT, 'signup', 'signup'): SimpleNamespace(source=registry, test_signup=True)}
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
         sub='reader', scopes=['acl:identity:contacts:run'])
