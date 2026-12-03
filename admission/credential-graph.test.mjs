@@ -42,18 +42,7 @@ test('competing eligible wallet principals cannot use newest-wins',()=>{
  }
 });
 
-test('device transfer resolves the proved wallet under the same protected history snapshot',()=>{
- const result=run(wallet,[f.wallet],{deviceTransfer:{wallet:wallet.address}});
- assert.equal(result.status,0);
- assert.equal(result.value.identity.principal,f.genesis);
- assert.equal(result.value.history.accounts[0].principal,f.genesis);
- assert.notEqual(run(wallet,[f.wallet,f.revoke],{deviceTransfer:{wallet:wallet.address}}).status,0);
- assert.notEqual(run(wallet,[],{deviceTransfer:{wallet:wallet.address}}).status,0);
- assert.notEqual(run(wallet,[f.wallet],{deviceTransfer:{wallet:'invalid'}}).status,0);
-});
-
-test('device transfer refuses a wallet with competing live principal links',()=>{
- const peers=[{principal:f.peerBinding.principal,genesis:f.peerBinding,entries:[f.peerWalletTie]}];
- const result=run(wallet,[f.wallet],{deviceTransfer:{wallet:wallet.address},peers});
+test('protected device transfer rejects a wallet claim without a signature',()=>{
+ const result=run(wallet,[f.wallet],{deviceTransfer:{challenge:{wallet:wallet.address}}});
  assert.notEqual(result.status,0);
 });

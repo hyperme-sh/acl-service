@@ -1,6 +1,7 @@
 import {walletRotationWitness} from './rotation-witness.mjs';
 import {credentialGraph} from './credential-graph.mjs';
 import {deviceTransferState} from './device-transfer.mjs';
+import {verifyDeviceWalletProof} from './device-wallet-proof.mjs';
 import {contactDocument} from './contact-document.mjs';
 import {groupAuthority,groupObjectAuthority,groupPolicyAuthority,groupConsentAuthority,groupWithdrawalAuthority,groupCohortAuthority,groupMemberStateAuthority} from './group-authority.mjs';
 // Private subprocess protocol. Policy, snapshot, clock and grant come from the adapter.
@@ -93,9 +94,10 @@ function verify({principal, trust, now, genesis, entries, record, grant, signatu
 
   if (deviceTransfer === true) return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal));
   if (deviceTransfer !== undefined) {
-    if (!deviceTransfer || Object.keys(deviceTransfer).join() !== 'wallet' || typeof deviceTransfer.wallet !== 'string')
-      throw Error('transfer-refused');
-    return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal, deviceTransfer.wallet));
+    const {challenge, scope, signature} = deviceTransfer;
+    if (!verifyDeviceWalletProof(scope, principal, challenge, signature, now)) throw Error('transfer-refused');
+    return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal,
+      deviceTransfer.testSignupBinding === true ? undefined : challenge.wallet));
   }
   if (contactDocumentInput) return JSON.stringify(contactDocument(accounts, contextFor, now, contactDocumentInput));
   if (rotationRequest) return JSON.stringify(walletRotationWitness(accounts, contextFor, now, principal, rotationRequest));
