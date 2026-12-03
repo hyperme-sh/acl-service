@@ -1,4 +1,8 @@
-import {parseAgentDelegation, parseAgentRevocation, resolveStoreAccount,
+import {createHash} from 'node:crypto';
+import {resolveOwnerChain, verifyOwnerObjectRecord} from 'sociacl-ids/owner-chain';
+import {ownerRotations} from './statement-graph.mjs';
+import {requireCurrentParentOwner} from './app-object-policy.mjs';
+import {objectPrincipal, parseAgentDelegation, parseAgentRevocation, resolveStoreAccount,
   verifySignedAt, historyState, verifyKeySignature} from 'sociacl-ids';
 
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
@@ -8,6 +12,12 @@ const take = result => { if (!result.ok) throw Error(result.reason); return resu
 export function delegationGraph(accounts, contextFor, now, graph) {
   const url = new URL(graph.audience);
   if (url.protocol !== 'https:' || url.origin !== graph.audience) throw Error('bad-audience');
+  const forumOwner = graph.forum === undefined ? undefined : take(objectPrincipal(graph.forum));
+  const noncePrefix = forumOwner === undefined ? undefined : createHash('sha256')
+    .update(JSON.stringify(['s3rch-squad-enrollment-v1', graph.forum])).digest('hex').slice(0, 32);
+  const rotations = forumOwner === undefined ? null : ownerRotations(accounts,
+    {rows: graph.statements, candidates: [], statementOnly: true}).byPrincipal;
+  const ownerContext = {now, policy: {clockSkewSeconds: 0}};
   const heads = {}, resolved = new Map(), history = {completeThrough: now, links: [], accounts: []};
   for (const [principal, account] of accounts) {
     if (account.frozen) throw Error('frozen-history');
@@ -15,11 +25,21 @@ export function delegationGraph(accounts, contextFor, now, graph) {
     const head = resolveStoreAccount(principal, account.rotations, context, diagnostics);
     if (diagnostics.length || !head.bindingEpub || head.rotations.length !== account.rotations.length ||
         account.entries.some(row => row.issuedAt > now)) throw Error('invalid-history');
-    heads[principal] = head.rotations.at(-1)?.seq ?? 0;
-    resolved.set(principal, {head, context, account});
+    if (rotations && account.rotations.length) throw Error('mixed-mode');
+    const ownerHead = rotations
+      ? take(resolveOwnerChain(principal, rotations.get(principal) ?? [], ownerContext))
+      : null;
+    if (!ownerHead) heads[principal] = head.rotations.at(-1)?.seq ?? 0;
+    resolved.set(principal, {head, context, account, ownerHead});
     history.links.push(...account.links.values());
-    history.accounts.push({principal, rotations: account.rotations, revocations: account.ownRevokes,
-      genesisEpubBindings: [account.genesis]});
+    history.accounts.push({principal, rotations: ownerHead?.rotations ?? account.rotations,
+      revocations: account.ownRevokes, genesisEpubBindings: [account.genesis]});
+  }
+  if (rotations) {
+    const owner = resolved.get(forumOwner);
+    if (!owner) throw Error('unknown-forum-owner');
+    requireCurrentParentOwner(graph.statements.filter(row => row?.soul === graph.forum), graph.forum, forumOwner,
+      row => take(verifyOwnerObjectRecord(row.record, owner.ownerHead.rotations, ownerContext)));
   }
   const parse = envelope => {
     if (!envelope || Object.keys(envelope).sort().join() !== 'kind,record') throw Error('bad-envelope');
@@ -28,15 +48,31 @@ export function delegationGraph(accounts, contextFor, now, graph) {
     const parsed = take(parser(envelope.record)), record = parsed.delegation ?? parsed.revocation;
     if (record.issuedAt > now || (envelope.kind === 'delegation' && record.audience !== graph.audience))
       throw Error('bad-authority');
+    if (forumOwner !== undefined && (record.principal !== forumOwner ||
+        (envelope.kind === 'delegation' && !record.nonce.startsWith(noncePrefix))))
+      throw Error('wrong-forum');
     return {kind: envelope.kind, record, bytes: parsed.bytes, id: parsed.id};
   };
   const verify = (row, candidate) => {
     const owner = resolved.get(row.record.principal);
     if (!owner || row.record.issuedAt < owner.account.genesis.issuedAt) throw Error('unknown-owner');
-    if (candidate) {
+    if (candidate && row.kind === 'delegation' && row.record.expiresAt <= now) throw Error('expired');
+    if (owner.ownerHead) {
+      const chain = owner.ownerHead.rotations;
+      const key = chain.findLast(rotation => rotation.issuedAt <= row.record.issuedAt)?.nextKey
+        ?? row.record.principal;
+      if (candidate && key !== owner.ownerHead.currentKey) throw Error('retired-owner-key');
+      const signature = verifyKeySignature(key, row.record.sig, row.bytes);
+      if (!signature.ok && !candidate) {
+        // The old key could have signed an admitted record earlier in the rotation second.
+        const previous = chain.findLast(rotation => rotation.issuedAt < row.record.issuedAt)?.nextKey
+          ?? row.record.principal;
+        if (key !== previous && verifyKeySignature(previous, row.record.sig, row.bytes).ok) return;
+      }
+      take(signature);
+    } else if (candidate) {
       take(verifySignedAt(row.record.principal, owner.account.rotations, owner.context,
         row.bytes, row.record.sig, row.record.issuedAt));
-      if (row.kind === 'delegation' && row.record.expiresAt <= now) throw Error('expired');
     } else {
       // Retained expired/retired-key records are history, never present grants.
       const historical = historyState(row.record.principal, owner.head.rotations, row.record.issuedAt, now);

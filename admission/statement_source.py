@@ -67,6 +67,8 @@ class StatementSource:
             db.execute("""CREATE TABLE IF NOT EXISTS statement_scopes (
                 scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, nonce BLOB NOT NULL, document BLOB NOT NULL)""")
 
+    row_field = "rows"
+
     def _guard(self, at, cancel):
         if type(at) is not int or at < 0 or int(self.clock()) != at:
             raise HistoryConflict("statement evaluation expired")
@@ -253,11 +255,11 @@ class StatementSource:
             for principal, head in result["heads"].items():
                 self.store._observe_floor(db, principal, head)
             retained = result.get("retainedRows", snapshot["rows"])
-            if doc["rows"] == retained:
+            if doc.get(self.row_field, []) == retained:
                 if update is not None and previous is None:
                     raise AdmissionRejected("forum statement object already retained")
                 return True
-            doc["rows"] = retained
+            doc[self.row_field] = retained
             document = encoded(doc)
             if len(document) > MAX_BYTES:
                 raise AdmissionRejected("statement source capacity")

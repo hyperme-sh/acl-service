@@ -88,8 +88,13 @@ def create_app(
         from acl_service.infrastructure.vault_statement_binding import add_vault_statement_binding
         statement_bindings = add_vault_statement_binding(statement_bindings, os.environ)
     if delegation_bindings is None:
-        from acl_service.infrastructure.delegation_bindings import load_delegation_bindings
+        from acl_service.infrastructure.delegation_bindings import forum_delegation_bindings, load_delegation_bindings
         delegation_bindings = load_delegation_bindings()
+        forum_delegations = forum_delegation_bindings(statement_bindings)
+        if forum_delegations:
+            if forum_delegations.keys() & (delegation_bindings or {}).keys():
+                raise RuntimeError("Duplicate delegation source binding")
+            delegation_bindings = (delegation_bindings or {}) | forum_delegations
     owns_allocation_clients = media_allocation_bindings is None
     if owns_allocation_clients:
         from acl_service.infrastructure.media_allocation_bindings import load_allocation_bindings

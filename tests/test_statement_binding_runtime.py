@@ -73,9 +73,17 @@ def test_rejects_unprotected_or_cross_tenant_source(configured, source):
 
 def test_application_factory_uses_configured_bindings(monkeypatch):
     from acl_service.app import create_app
-    configured = {(UUID(TENANT), 'service', 'forum'): object()}
+    from acl_service.interfaces.api.statement_routes import StatementBinding
+    principal = (UUID(TENANT), 'service', 'forum')
+    delegation = object()
+    configured = {principal: StatementBinding('forum', object(), delegation_source=delegation),
+                  (UUID(TENANT), 'other', 'forum'): StatementBinding('forum', object())}
     monkeypatch.setattr('acl_service.infrastructure.statement_bindings.load_statement_bindings', lambda: configured)
-    assert dict(create_app().state.statement_bindings) == configured
+    monkeypatch.delenv('SOCIACL_DELEGATION_BINDINGS_FILE', raising=False)
+    app = create_app()
+    assert dict(app.state.statement_bindings) == configured
+    assert set(app.state.delegation_bindings) == {principal}
+    assert app.state.delegation_bindings[principal].source is delegation
     assert dict(create_app(statement_bindings={}).state.statement_bindings) == {}
 
 

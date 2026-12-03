@@ -1,6 +1,9 @@
 // Cryptographic verifier contract: CI only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {agentDelegationBytes, agentRevocationBytes, parseAgentDelegation, signWithKeyring} from 'sociacl-ids';
+import {signOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {delegationGraph} from './delegation-graph.mjs';
@@ -41,4 +44,49 @@ test('issuance quota leaves cancellation room', () => {
   assert.throws(()=>run(graph([],records.delegations)));
   const rows=records.delegations.slice(0,64);
   assert.equal(run(graph(rows,records.revocations.slice(0,64))).snapshot.rows.length,128);
+});
+
+test('protected forum journal uses current owner authority and retains cancellations', () => {
+  const {forum, rows: statements} = JSON.parse(execFileSync(process.execPath,
+    [new URL('./owner-statement-fixture.mjs', import.meta.url).pathname]));
+  const {nextKey} = statements[0].record;
+  const successor = Buffer.alloc(32);
+  successor[31] = 2;
+  const genesis = Buffer.alloc(32);
+  genesis[31] = 1;
+  const previous = signOwnerObjectRecord({object: forum, owner: f.genesis, issuedAt: f.now - 2},
+    genesis, f.genesis);
+  assert.ok(previous.ok);
+  const retiredOwnership = {kind: 'object', soul: forum, record: previous.value};
+  assert.throws(() => run({...graph(), forum, statements: [statements[0], retiredOwnership]}), /missing-parent-owner/);
+  statements.unshift(retiredOwnership);
+  const prefix = createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', forum]))
+    .digest('hex').slice(0, 32);
+  const {sig, ...template} = records.delegations[0].record;
+  const body = {...template, nonce: prefix + '1'.repeat(32)};
+  const signed = (value, signer = successor, key = nextKey) => ({
+    kind: 'delegation', record: {...value, sig: signWithKeyring(signer, agentDelegationBytes(value), key).value},
+  });
+  const delegation = signed(body);
+  const revoke = {v: 1, principal: body.principal, issuedAt: f.now,
+    delegationId: parseAgentDelegation(delegation.record).value.id};
+  const revocation = {kind: 'revocation',
+    record: {...revoke, sig: signWithKeyring(successor, agentRevocationBytes(revoke), nextKey).value}};
+  const source = (rows, candidates) => run({...graph(rows, candidates), forum, statements});
+  const appended = source([], [delegation]);
+  assert.deepEqual(appended.snapshot.rows, [delegation]);
+  assert.deepEqual(appended.snapshot.history.accounts[0].rotations, [statements[1].record]);
+  assert.deepEqual(source(appended.snapshot.rows, [revocation]).snapshot.rows, [delegation, revocation]);
+  assert.throws(() => source([], [signed({...body, nonce: '0'.repeat(64)})]), /wrong-forum/);
+  assert.throws(() => source([], [signed({...body, issuedAt: f.now - 2}, genesis, f.genesis)]),
+    /retired-owner-key/);
+  assert.throws(() => source([], [revocation]), /unknown-delegation/);
+  const historical = signed({...body, issuedAt: f.now - 1, nonce: prefix + '2'.repeat(32)}, genesis, f.genesis);
+  const cancel = {v: 1, principal: body.principal, issuedAt: f.now - 1,
+    delegationId: parseAgentDelegation(historical.record).value.id};
+  const historicalCancellation = {kind: 'revocation',
+    record: {...cancel, sig: signWithKeyring(genesis, agentRevocationBytes(cancel), f.genesis).value}};
+  assert.deepEqual(source([historical, historicalCancellation], [delegation]).snapshot.rows,
+    [historical, historicalCancellation, delegation]);
+  assert.throws(() => source([], [historical]), /bad-signature/);
 });
