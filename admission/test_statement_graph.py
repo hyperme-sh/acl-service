@@ -118,6 +118,13 @@ class GraphContracts(unittest.TestCase):
             self.source._save_scope(db, scope, held, doc)
         owner, agent = generated['first'], generated['other']
         body = owner['body']
+        with self.assertRaises(HistoryConflict):
+            self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None)
+        self.assertEqual(self.source.control_squad_fixture(scope, {'action': 'pending'}, lambda: None), {'pending': None})
+        self.assertEqual(self.source.control_squad_fixture(scope, fixture | {'action': 'reserve', 'run': '123'},
+                                                          lambda: None), {'reserved': True})
+        self.assertEqual(self.source.control_squad_fixture(scope, {'action': 'pending'}, lambda: None),
+                         {'pending': fixture | {'run': '123'}})
         with self.assertRaises(AdmissionRejected):
             self.source.enroll_test_signup(scope, {key: item for key, item in body.items() if key != 'fixture'},
                                            lambda *_: owner['attest'], lambda: None)

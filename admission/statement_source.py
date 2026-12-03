@@ -305,17 +305,10 @@ class StatementSource:
 
     def _enroll_squad_fixture(self, db, scope, held, doc, fixture, active, wallet_id, principal,
                               genesis, canonical_genesis, witness, at):
-        fixtures = doc.setdefault("testSquadFixtures", {})
-        for key, old in list(fixtures.items()):
-            if old["state"] == "closed" and old["until"] <= at:
-                del fixtures[key]
+        fixtures = doc.get("testSquadFixtures", {})
         key, until, role = (fixture[field] for field in ("id", "until", "role"))
-        if key not in fixtures:
-            if len(fixtures) >= MAX_SQUAD_FIXTURES:
-                raise AdmissionRejected("TEST Squad fixture capacity")
-            fixtures[key] = {"state": "active", "until": until, "accounts": {}}
-        run = fixtures[key]
-        if run["state"] != "active" or run["until"] != until:
+        run = fixtures.get(key)
+        if run is None or run["state"] != "active" or run["until"] != until:
             raise HistoryConflict("TEST Squad fixture is closed")
         existing = run["accounts"].get(role)
         if existing:
@@ -335,6 +328,38 @@ class StatementSource:
         self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
         self._save_scope(db, scope, held, doc)
         return True
+
+    def control_squad_fixture(self, scope, body, cancel):
+        if not isinstance(body, dict) or body.get("action") not in ("pending", "reserve"):
+            raise AdmissionRejected("invalid TEST Squad journal request")
+        action = body["action"]
+        keys = {"action"} if action == "pending" else {"action", "id", "until", "run"}
+        if set(body) != keys:
+            raise AdmissionRejected("invalid TEST Squad journal request")
+        at = int(self.clock())
+        with self.store._transaction(write=action == "reserve", before_commit=cancel) as db:
+            held, doc = self._load(db, scope, at)
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("owner-chain signup scope required")
+            fixtures = doc.setdefault("testSquadFixtures", {})
+            pending = next(((key, item) for key, item in fixtures.items() if item["state"] != "closed"), None)
+            if action == "pending":
+                return {"pending": None if pending is None else {
+                    "id": pending[0], "until": pending[1]["until"], "run": pending[1]["run"],
+                }}
+            key, until, run = (body[field] for field in ("id", "until", "run"))
+            squad_fixture_binding({"id": key, "until": until, "role": "owner"}, signup=True)
+            if not at < until <= at + SQUAD_FIXTURE_SECONDS or not isinstance(run, str) or re.fullmatch(r"[1-9][0-9]{0,19}", run) is None:
+                raise AdmissionRejected("invalid TEST Squad reservation")
+            if pending is not None:
+                raise HistoryConflict("a TEST Squad fixture is still pending")
+            fixtures = {name: item for name, item in fixtures.items() if item["until"] > at}
+            if key in fixtures or len(fixtures) >= MAX_SQUAD_FIXTURES:
+                raise HistoryConflict("TEST Squad fixture capacity")
+            fixtures[key] = {"state": "active", "until": until, "run": run, "accounts": {}}
+            doc["testSquadFixtures"] = fixtures
+            self._save_scope(db, scope, held, doc)
+            return {"reserved": True}
 
     def retire_squad_fixture(self, scope, body, cancel):
         fixture = squad_fixture_binding(body, signup=False)
@@ -360,12 +385,14 @@ class StatementSource:
                     raise AdmissionRejected("TEST Squad forum scope differs")
                 if any(update["principal"] in principals for update in doc.get("forumUpdates", {}).values()):
                     raise AdmissionRejected("TEST Squad has hosted updates")
-                doc["rows"] = [row for row in doc["rows"] if row["record"].get("owner") not in principals]
+                doc["rows"] = [row for row in doc["rows"] if row["record"].get("owner") not in principals
+                               and not (row["kind"] in ("see", "post") and row["record"].get("accessor") in principals)]
                 if "delegationRows" in doc:
                     doc["delegationRows"] = [row for row in doc["delegationRows"]
                                              if row["record"]["principal"] not in principals]
+                github_run = run["run"]
                 run.clear()
-                run.update(state="retiring", until=until, owner=owner, forums=forums,
+                run.update(state="retiring", until=until, run=github_run, owner=owner, forums=forums,
                            settledAt=at + SQUAD_WRITE_DRAIN_SECONDS)
                 self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
                 self._save_scope(db, scope, held, doc)

@@ -27,6 +27,7 @@ class Source(Protocol):
     def append(self, scope, at, fence, rows, cancel): ...
     def enroll_test_signup(self, scope, body, witness, cancel): ...
     def retire_squad_fixture(self, scope, body, cancel): ...
+    def control_squad_fixture(self, scope, body, cancel): ...
     def append_forum_update(self, scope, at, fence, rows, update, *, authorize_commit, cancel): ...
 
 @dataclass(frozen=True)
@@ -95,10 +96,12 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     floor_operation = floor_read or floor_advance
     test_signup = namespace == "statement" and operation == "test-signup"
     test_squad = namespace == "statement" and operation == "test-squad-retirement"
-    if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_signup or test_squad):
+    test_controller = namespace == "statement" and operation == "test-squad-controller"
+    test_fixture = test_signup or test_squad or test_controller
+    if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_fixture):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
-    if test_signup or test_squad:
+    if test_fixture:
         if not binding.test_signup:
             raise HTTPException(403, "No TEST signup binding")
         permission = "acl:statements:test-signup"
@@ -123,7 +126,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             data = bytearray()
             if floor_operation:
                 limit = 192 * 1024 if floor_batch else 2048
-            elif test_signup or test_squad:
+            elif test_fixture:
                 limit = 4096
             else:
                 limit = 104000 if forum_update else 70000
@@ -134,7 +137,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
                 if floor_operation:
                     payload = _floor_request(body, advance=floor_advance, batch=floor_batch)
-                elif not (test_signup or test_squad):
+                elif not test_fixture:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
                     if forum_update:
                         keys.add("update")
@@ -147,6 +150,9 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 result = {"created": await asyncio.shield(work)}
             elif test_squad:
                 work = asyncio.create_task(asyncio.to_thread(binding.source.retire_squad_fixture, scope, body, guard))
+                result = await asyncio.shield(work)
+            elif test_controller:
+                work = asyncio.create_task(asyncio.to_thread(binding.source.control_squad_fixture, scope, body, guard))
                 result = await asyncio.shield(work)
             elif floor_read:
                 work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.read, scope, payload, guard))
@@ -183,7 +189,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     except HistoryConflict as exc: raise HTTPException(409, "Statement source changed") from exc
     except AdmissionRejected as exc: raise HTTPException(403, "Statement source rejected") from exc
     except StoreRejected as exc:
-        if test_signup or test_squad:
+        if test_fixture:
             raise HTTPException(503, "TEST signup source unavailable") from exc
         if not floor_operation:
             raise
