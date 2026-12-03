@@ -677,6 +677,16 @@ retry with the same wallet, principal and signed genesis returns
 next statement snapshot includes the newly enrolled account. The source's
 existing account and snapshot limits still apply.
 
+The scheduled Squad check can include a `fixture` field with a capability
+digest, signup deadline and owner or agent role. The SEA proof signs these
+fields as a suffix to the signup authority. The exact two roles live in the
+checkpointed TEST statement scope as genesis-only identities, outside the
+permanent account history. The same TEST service binding can call
+`test-squad-retirement` with the fixture digest and deadline. Retirement
+removes its identities, statements and delegations in one transaction. The
+retiring entry retains its exact forum targets until the site confirms
+roster cleanup. The final state rejects stale enrollment through the deadline.
+
 `MediaSource.consume_allocation` is the internal atomic consumption boundary for
 new media allocations. Its trusted adapter supplies a configured signature
 verifier bound to issuer, source, tenant and policy; request JSON cannot supply
