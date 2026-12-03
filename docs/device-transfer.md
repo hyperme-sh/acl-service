@@ -97,7 +97,7 @@ installs no grant, account binding, reader case or live route.
 
 A version 2 transfer binding maps an explicit tenant and service subject to the
 existing protected source and policy. Binding rows have `tenant`, `subject`,
-`postgresFile` and `policyFile`. The service must have the dedicated
+`postgresFile`, `policyFile` and an explicit `store` of `media` or `statement`. The service must have the dedicated
 `acl:identity:transfer:wallet` scope. Version 2 binds the service to a source
 and the wallet signature to the principal. Version 1 retains its existing
 per-person bindings.

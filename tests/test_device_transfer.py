@@ -101,12 +101,13 @@ async def test_wallet_route_requires_its_own_binding_and_explicit_permission():
         assert (await client.post('/acl/sociacl/device-transfer/state', json=BODY)).status_code == 403
 
 
-def test_wallet_binding_opens_the_canonical_statement_source():
+@pytest.mark.parametrize(('mode', 'statements'), [('statement', True), ('media', False)])
+def test_wallet_binding_opens_the_explicit_source_mode(mode, statements):
     from acl_service.infrastructure import device_transfer_bindings as binding_module
 
     config = {
         'version': 2, 'bindings': [{'tenant': str(TENANT), 'subject': 'wallet-reader',
-                                  'postgresFile': '/postgres', 'policyFile': '/policy'}],
+                                  'postgresFile': '/postgres', 'policyFile': '/policy', 'store': mode}],
     }
     settings = Mock(tenant=str(TENANT), source='statement', history_schema='history',
                     checkpoint_schema='checkpoint', database_url='dsn')
@@ -119,5 +120,5 @@ def test_wallet_binding_opens_the_canonical_statement_source():
             patch.object(binding_module, '_private_file', return_value=BytesIO(json.dumps(config).encode())), \
             patch.object(binding_module, 'read_postgres_settings', return_value=settings):
         bindings = load_device_transfer_bindings({'SOCIACL_DEVICE_TRANSFER_BINDINGS_FILE': '/bindings'})
-    settings.open.assert_called_once_with(statements=True)
+    settings.open.assert_called_once_with(statements=statements)
     assert bindings[TENANT, 'wallet-reader'].principal is None

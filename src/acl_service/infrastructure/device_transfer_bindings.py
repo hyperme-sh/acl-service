@@ -21,7 +21,7 @@ class DeviceTransferBinding:
     source: object
 
 
-def policy_reader(path, *, wallet=False):
+def policy_reader(path, *, wallet=False, statements=False):
     def read(at):
         with _private_file(path) as stream: raw = stream.read(65537)
         if len(raw) > 65536: raise AdmissionRejected('transfer policy capacity')
@@ -39,7 +39,7 @@ def policy_reader(path, *, wallet=False):
             raise AdmissionRejected('transfer policy refused')
         for scope in p['scopes']: scope_value(scope)
         if 'testSignupScope' in p:
-            if (type(p['testSignupScope']) is not str or not re.fullmatch('[A-Za-z0-9_-]{1,128}', p['testSignupScope'])
+            if (not statements or type(p['testSignupScope']) is not str or not re.fullmatch('[A-Za-z0-9_-]{1,128}', p['testSignupScope'])
                     or any(scope['sourceOrigin'] != 'https://test.s3r.ch' or scope['destinationOrigin'] != 'https://test.s3r.ch'
                            for scope in p['scopes'])):
                 raise AdmissionRejected('TEST signup scope refused')
@@ -74,6 +74,7 @@ class WalletBindingRow:
     subject: str
     postgres_file: Path
     policy_file: Path
+    statements: bool
     principal: None = None
 
 
@@ -82,12 +83,15 @@ def wallet_binding_rows(config):
             or not 1 <= len(config['bindings']) <= 64):
         raise ValueError('invalid wallet bindings')
     for row in config['bindings']:
-        if type(row) is not dict or set(row) != {'tenant', 'subject', 'postgresFile', 'policyFile'}:
+        if type(row) is not dict or set(row) != {'tenant', 'subject', 'postgresFile', 'policyFile', 'store'}:
             raise ValueError('invalid wallet binding')
         tenant = UUID(row['tenant'])
         if not tenant.int or str(tenant) != row['tenant'] or type(row['subject']) is not str or not re.fullmatch(r'[!-~]{1,256}', row['subject']):
             raise ValueError('invalid wallet binding identity')
-        yield WalletBindingRow(tenant, row['subject'], _path(row['postgresFile']), _path(row['policyFile']))
+        if row['store'] not in ('media', 'statement'):
+            raise ValueError('invalid wallet transfer store')
+        yield WalletBindingRow(tenant, row['subject'], _path(row['postgresFile']), _path(row['policyFile']),
+                               row['store'] == 'statement')
 
 
 def load_device_transfer_bindings(environ=None, *, source_factory=None):
@@ -105,14 +109,16 @@ def load_device_transfer_bindings(environ=None, *, source_factory=None):
         result = {}
         for row in rows:
             settings = read_postgres_settings(row.postgres_file, row.tenant)
+            statements = wallet and row.statements
             key = (settings.tenant, settings.source, settings.history_schema, settings.checkpoint_schema, settings.database_url)
-            if key in policies and policies[key] != row.policy_file: raise ValueError('conflicting transfer policy')
-            policies[key] = row.policy_file
+            policy_binding = (row.policy_file, statements)
+            if key in policies and policies[key] != policy_binding: raise ValueError('conflicting transfer policy')
+            policies[key] = policy_binding
             if (row.tenant, row.subject) in result:
                 raise ValueError('duplicate transfer subject')
             if key not in sources:
-                policy = policy_reader(row.policy_file, wallet=wallet)
-                sources[key] = source_factory(settings, policy) if source_factory else _source(settings, policy, statements=wallet)
+                policy = policy_reader(row.policy_file, wallet=wallet, statements=statements)
+                sources[key] = source_factory(settings, policy) if source_factory else _source(settings, policy, statements=statements)
             result[(row.tenant, row.subject)] = DeviceTransferBinding(row.principal, sources[key])
         return result
     except Exception:
