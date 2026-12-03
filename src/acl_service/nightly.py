@@ -35,7 +35,7 @@ def install(app):
     require(len(raw.encode()) <= 65536)
     authority = Authority(json.loads(raw), 'acl')
     app.add_middleware(RunMiddleware, authority=authority,
-        paths={('POST', PATH + action) for action in ('state', 'current')} | MEDIA_PATHS, control_path=CONTROL)
+        paths={('POST', PATH + action) for action in ('state', 'current', 'wallet-state', 'wallet-current')} | MEDIA_PATHS, control_path=CONTROL)
 
 
 def check_scope(tenant, subject, scope=None):
