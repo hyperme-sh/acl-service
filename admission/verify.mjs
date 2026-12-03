@@ -91,7 +91,12 @@ function verify({principal, trust, now, genesis, entries, record, grant, signatu
     return {ok: true, value: historyState(owner, verified.get(key), at, until)};
   }
 
-  if (deviceTransfer) return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal));
+  if (deviceTransfer === true) return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal));
+  if (deviceTransfer !== undefined) {
+    if (!deviceTransfer || Object.keys(deviceTransfer).join() !== 'wallet' || typeof deviceTransfer.wallet !== 'string')
+      throw Error('transfer-refused');
+    return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal, deviceTransfer.wallet));
+  }
   if (contactDocumentInput) return JSON.stringify(contactDocument(accounts, contextFor, now, contactDocumentInput));
   if (rotationRequest) return JSON.stringify(walletRotationWitness(accounts, contextFor, now, principal, rotationRequest));
   if (credentialLookup) return JSON.stringify(credentialGraph(accounts, contextFor, now, credentialLookup));
