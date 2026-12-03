@@ -266,6 +266,15 @@ class StatementSource:
             self._checkpoint(db, scope, row, write=True)
         return True
 
+    def test_wallet_transfer_policy(self, scope, at, request_scope):
+        """Read the witness keys for this canonical statement scope without taking a writer lock."""
+        with self.store._transaction(write=False, read_snapshot=True) as db:
+            _, doc = self._load(db, scope, at)
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("wallet transfer needs an owner-chain scope")
+            return {"until": doc["policyUntil"], "trust": doc["policy"],
+                    "scopes": [request_scope], "activePrincipals": [], "testSignupScope": scope}
+
     def test_signup_actors(self, scope, run_owner, cancel):
         """Authenticate the exact run's fresh public histories from the checkpoint."""
         at = int(self.clock())
@@ -274,15 +283,15 @@ class StatementSource:
             _, doc = self._load(db, scope, at)
             candidate = doc.get("testSignupRun")
             if doc.get("rotationMode") != "owner-chain" or candidate is None or candidate["owner"] != run_owner:
-                return {}
+                return {}, None
             accounts = self._accounts(db)
             selected = {principal: accounts.get(principal) for principal in candidate["principals"]}
             if any(account is None or account.entries for account in selected.values()):
                 raise AdmissionRejected("fresh actor history changed")
-            return selected
+            return selected, doc.get("policy")
 
     def test_signup_actor(self, scope, principal, run_owner, cancel):
-        return principal in self.test_signup_actors(scope, run_owner, cancel)
+        return principal in self.test_signup_actors(scope, run_owner, cancel)[0]
 
     def append(self, scope, at, fence, rows, cancel=lambda: None, *, statement_only=True):
         return self._append(scope, at, fence, rows, cancel, statement_only=statement_only)

@@ -55,7 +55,9 @@ async def contact_operation(operation: str, request: Request,
     run = current_binding()
     scoped = binding.principal is None
     if scoped and (run is None or run['scope']['suite'] != 's3rch-device-transfer' or
-                   run['scope']['tenant'] != str(tenant) or 'acl:identity:contacts:run' not in user.scopes):
+                   run['scope']['tenant'] != str(tenant) or not (
+                       'acl:identity:contacts:run' in user.scopes or (run.get('wallet_journal') is True
+                       and 'acl:statements:test-signup' in user.scopes))):
         raise HTTPException(403, 'Contact source refused')
     if not request.app.state.rate_limiter.allow(tenant,user.sub):
         raise HTTPException(429,'Rate limit exceeded')
@@ -111,10 +113,10 @@ async def contact_operation(operation: str, request: Request,
                     raise HTTPException(503, 'Contact enrollment unavailable')
                 registry = next(iter(candidates.values()))
                 owner_run = {key: run[key] for key in ('run', 'generation')}
-                actors = await asyncio.to_thread(registry.test_signup_actors, binding.signup_scope, owner_run, guard)
-                if reader not in actors or body.get('owner', reader) not in actors:
+                actors, trust = await asyncio.to_thread(registry.test_signup_actors, binding.signup_scope, owner_run, guard)
+                if reader not in actors or body.get('owner', reader) not in actors or trust is None:
                     raise HTTPException(403, 'Contact actor refused')
-                options['run_actors'] = actors
+                options.update(run_actors=actors, run_trust=trust)
             args=(str(tenant),reader,body.get('owner'),body.get('kind'),body['evaluatedAt'])
             if operation=='config':
                 work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),reader,body['evaluatedAt'],guard,**options))
