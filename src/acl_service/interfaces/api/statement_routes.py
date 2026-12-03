@@ -97,13 +97,14 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     floor_operation = floor_read or floor_advance
     test_signup = namespace == "statement" and operation == "test-signup"
     signup_actor = namespace == "statement" and operation == "test-signup-actor"
-    run_owner = None
+    run_owner = run_expires = None
     if test_signup or signup_actor:
         admitted = current_binding()
         if admitted is not None:
             if admitted["scope"]["suite"] != "s3rch-device-transfer" or admitted["scope"]["tenant"] != str(tenant):
                 raise HTTPException(403, "TEST device run required")
             run_owner = {key: admitted[key] for key in ("run", "generation")}
+            run_expires = admitted.get("wallet_expires_at")
         if signup_actor and run_owner is None:
             raise HTTPException(403, "TEST device run required")
     if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_signup or signup_actor):
@@ -159,6 +160,8 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             except (ValueError, RecursionError) as exc: raise HTTPException(400, "Invalid request") from exc
             if test_signup:
                 options = {} if run_owner is None else {"run_owner": run_owner}
+                if run_expires is not None:
+                    options["run_expires"] = run_expires
                 work = asyncio.create_task(asyncio.to_thread(binding.source.enroll_test_signup, scope, body, binding.test_signup, guard, **options))
                 result = {"created": await asyncio.shield(work)}
             elif signup_actor:

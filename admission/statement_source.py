@@ -183,7 +183,7 @@ class StatementSource:
                 self.store._observe_floor(db, principal, head)
             return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
 
-    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None):
+    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None):
         """Admit a new locally generated SEA key for the TEST wallet broker."""
         if not isinstance(body, dict) or set(body) != {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}:
             raise AdmissionRejected("invalid signup")
@@ -231,8 +231,15 @@ class StatementSource:
             run_members = None
             if run_owner is not None:
                 candidate = doc.get("testSignupRun")
-                if candidate is None or candidate["owner"] != run_owner:
+                if candidate is not None and candidate["owner"] != run_owner:
+                    if run_expires is None:
+                        raise AdmissionRejected("successor journal proof required")
+                    self._retire_test_signup_run(db, doc, candidate, int(self.clock()))
+                    candidate = None
+                if candidate is None:
                     candidate = {"owner": run_owner, "principals": []}
+                if run_expires is not None:
+                    candidate["expiresAt"] = max(run_expires, candidate.get("expiresAt", 0))
                 run_members = candidate["principals"]
                 doc["testSignupRun"] = candidate
             stored = db.execute("SELECT genesis FROM history_accounts WHERE principal=?", (principal,)).fetchone()
@@ -265,6 +272,32 @@ class StatementSource:
             db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
             self._checkpoint(db, scope, row, write=True)
         return True
+
+    def _retire_test_signup_run(self, db, doc, candidate, at):
+        # Only the exclusive successor journal may reach this path. Records
+        # created before the expiry contract lack sufficient cleanup authority.
+        expires = candidate.get("expiresAt")
+        if type(expires) is not int or at < expires:
+            raise HistoryConflict("predecessor signup run has not expired")
+        principals = candidate["principals"]
+        signups = doc["testSignups"]
+        for principal in principals:
+            wallets = [wallet for wallet, owner in signups.items() if owner == principal]
+            if (len(wallets) != 1 or db.execute(
+                    "SELECT 1 FROM history_entries WHERE principal = ?", (principal,)).fetchone()
+                    or db.execute("SELECT 1 FROM history_ciphertext WHERE principal = ?", (principal,)).fetchone()
+                    or db.execute("SELECT 1 FROM history_head_floors WHERE principal = ? AND head != 0", (principal,)).fetchone()):
+                raise AdmissionRejected("run actor no longer has an isolated signup history")
+            heads = db.execute("SELECT kind,generation,digest FROM freshness.ciphertext_heads WHERE principal = ?",
+                               (principal,)).fetchall()
+            empty = hashlib.sha256(b"").digest()
+            if set(heads) != {("recovery", 0, empty), ("wraps", 0, empty)}:
+                raise AdmissionRejected("run actor has changed ciphertext checkpoint")
+            db.execute("DELETE FROM freshness.ciphertext_heads WHERE principal = ? AND generation = 0", (principal,))
+            db.execute("DELETE FROM history_head_floors WHERE principal = ? AND head = 0", (principal,))
+            if db.execute("DELETE FROM history_accounts WHERE principal = ?", (principal,)).rowcount != 1:
+                raise HistoryConflict("run actor disappeared")
+            del signups[wallets[0]]
 
     def test_wallet_transfer_policy(self, scope, at, request_scope):
         """Read the witness keys for this canonical statement scope without taking a writer lock."""
