@@ -94,3 +94,26 @@ async def test_configuration_uses_only_authenticated_binding():
         assert response.status_code==200
         assert source.configuration.call_args.args[:3]==(str(TENANT),OWNER,100)
         assert (await client.post('/acl/sociacl/contacts/config',json={'evaluatedAt':100,'principal':'other'})).status_code==400
+
+
+@pytest.mark.asyncio
+async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
+    from acl_service.interfaces.api import contact_routes
+
+    app, source = setup()
+    app.state.contact_bindings = {(TENANT, 'reader'): ContactBinding(None, source)}
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        sub='reader', scopes=['acl:identity:contacts:run'])
+    state = None
+    monkeypatch.setattr(contact_routes, 'current_binding', lambda: state)
+    request = {**body(), 'reader': OWNER}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://unit') as client:
+        url = '/acl/sociacl/contacts/read'
+        assert (await client.post(url, json=request)).status_code == 403
+        state = {'scope': {'suite': 's3rch-device-transfer', 'tenant': str(TENANT), 'identities': {'sea': [OWNER]}}}
+        assert (await client.post(url, json={**request, 'reader': 'c' * 43 + '.' + 'd' * 43})).status_code == 403
+        source.read.assert_not_called()
+        assert (await client.post(url, json=request)).status_code == 200
+        assert source.read.call_args.args[:5] == (str(TENANT), OWNER, OWNER, 'vault', 100)
+        state['scope']['suite'] = 'flags-s3rch-browser'
+        assert (await client.post(url, json=request)).status_code == 403

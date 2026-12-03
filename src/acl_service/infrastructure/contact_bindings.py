@@ -21,23 +21,25 @@ CONFIG_NAME='SOCIACL_CONTACT_BINDINGS_FILE'
 class ContactSettings:
     tenant: UUID
     subject: str
-    principal: str
+    principal: str | None
     postgres_file: Path
     policy_file: Path
 
 
-def parse_settings(raw):
+def parse_settings(raw, *, allow_run_scope=False):
     if len(raw)>65536:raise ValueError('contact configuration capacity')
     value=json.loads(raw,object_pairs_hook=_unique)
     if (type(value) is not dict or set(value)!={'version','bindings'} or type(value['version']) is not int
-            or value['version']!=1 or type(value['bindings']) is not list or not 1<=len(value['bindings'])<=64):raise ValueError('invalid contact bindings')
+            or value['version'] not in ((1, 2) if allow_run_scope else (1,)) or type(value['bindings']) is not list or not 1<=len(value['bindings'])<=64):raise ValueError('invalid contact bindings')
     result,seen=[],set()
     for row in value['bindings']:
         if type(row) is not dict or set(row)!={'tenant','subject','principal','postgresFile','policyFile'}:raise ValueError('invalid contact binding')
         tenant=UUID(row['tenant'])
         if not tenant.int or str(tenant)!=row['tenant']:raise ValueError('canonical tenant required')
         if type(row['subject']) is not str or not re.fullmatch(r'[\x21-\x7e]{1,256}',row['subject']):raise ValueError('invalid contact subject')
-        if type(row['principal']) is not str or PRINCIPAL.fullmatch(row['principal']) is None:raise ValueError('invalid contact principal')
+        scoped = value['version'] == 2 and row['principal'] is None
+        if not scoped and (type(row['principal']) is not str or PRINCIPAL.fullmatch(row['principal']) is None):
+            raise ValueError('invalid contact principal')
         key=(tenant,row['subject'])
         if key in seen:raise ValueError('duplicate contact subject')
         seen.add(key)
@@ -83,7 +85,7 @@ def load_contact_bindings(environ=None, *, source_factory=None):
     if configured is None:return None
     sources={}
     try:
-        with _private_file(_path(configured)) as stream:rows=parse_settings(stream.read(65537))
+        with _private_file(_path(configured)) as stream:rows=parse_settings(stream.read(65537),allow_run_scope=True)
         from acl_service.interfaces.api.contact_routes import ContactBinding
         result,policies={},{}
         for row in rows:

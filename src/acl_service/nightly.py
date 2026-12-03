@@ -13,6 +13,7 @@ MEDIA_PATHS = {('POST', MEDIA + action) for action in (
     'allocate', 'read-wrap', 'owner/catalog', 'owner/view', 'owner/mutate',
     'owner/publish-wrap', 'owner/registration', 'owner/delete-view', 'owner/delete', 'owner/cleanup',
 )}
+CONTACT_PATHS = {('POST', '/api/v1/acl/sociacl/contacts/' + action) for action in ('config', 'read', 'write')}
 CONTROL = '/api/v1/acl/internal/nightly-run'
 
 
@@ -35,7 +36,7 @@ def install(app):
     require(len(raw.encode()) <= 65536)
     authority = Authority(json.loads(raw), 'acl')
     app.add_middleware(RunMiddleware, authority=authority,
-        paths={('POST', PATH + action) for action in ('state', 'current', 'wallet-state', 'wallet-current')} | MEDIA_PATHS, control_path=CONTROL)
+        paths={('POST', PATH + action) for action in ('state', 'current', 'wallet-state', 'wallet-current')} | MEDIA_PATHS | CONTACT_PATHS, control_path=CONTROL)
 
 
 def check_scope(tenant, subject, scope=None):

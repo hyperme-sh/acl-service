@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from auth_service.schemas import AuthMeResponse
+from controlplane_identity.nightly import current_binding
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -20,7 +21,7 @@ router = APIRouter(prefix='/acl/sociacl/contacts', tags=['SociACL'])
 
 @dataclass(frozen=True)
 class ContactBinding:
-    principal: str
+    principal: str | None
     source: object
 
 
@@ -50,6 +51,11 @@ async def contact_operation(operation: str, request: Request,
     binding = bindings.get((tenant,user.sub))
     if binding is None:
         raise HTTPException(403,'Contact source refused')
+    run = current_binding()
+    scoped = binding.principal is None
+    if scoped and (run is None or run['scope']['suite'] != 's3rch-device-transfer' or
+                   run['scope']['tenant'] != str(tenant) or 'acl:identity:contacts:run' not in user.scopes):
+        raise HTTPException(403, 'Contact source refused')
     if not request.app.state.rate_limiter.allow(tenant,user.sub):
         raise HTTPException(429,'Rate limit exceeded')
     slots = request.app.state.contact_slots
@@ -71,6 +77,8 @@ async def contact_operation(operation: str, request: Request,
             try:
                 body = json.loads(data.decode('utf-8'),object_pairs_hook=_unique_fields,parse_constant=_invalid_constant)
                 fields = {'evaluatedAt'} if operation=='config' else {'owner','kind','evaluatedAt'} | ({'revision','payload','signature','fence'} if operation=='write' else set())
+                if scoped:
+                    fields.add('reader')
                 if (type(body) is not dict or set(body)!=fields or type(body['evaluatedAt']) is not int
                         or body['evaluatedAt']<0):
                     raise ValueError()
@@ -87,9 +95,16 @@ async def contact_operation(operation: str, request: Request,
                     if base64.b64encode(payload).decode()!=body['payload'] or not low<=len(payload)<=high:raise ValueError()
             except (ValueError,TypeError,RecursionError) as exc:
                 raise HTTPException(400,'Invalid contact request') from exc
-            args=(str(tenant),binding.principal,body.get('owner'),body.get('kind'),body['evaluatedAt'])
+            reader = binding.principal
+            if scoped:
+                actors = run['scope']['identities'].get('sea', [])
+                reader = body['reader']
+                if (type(reader) is not str or reader not in actors or
+                        (operation != 'config' and body['owner'] not in actors)):
+                    raise HTTPException(403, 'Contact actor refused')
+            args=(str(tenant),reader,body.get('owner'),body.get('kind'),body['evaluatedAt'])
             if operation=='config':
-                work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),binding.principal,body['evaluatedAt'],guard))
+                work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),reader,body['evaluatedAt'],guard))
             elif operation=='read':
                 work=asyncio.create_task(asyncio.to_thread(binding.source.read,*args,guard))
             else:
