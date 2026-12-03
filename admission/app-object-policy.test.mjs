@@ -81,3 +81,52 @@ test('refreshed parent ownership survives real signing-key rotation with retaine
   for (const held of [[old],[{...fresh,record:{...fresh.record,sig:old.record.sig}}]])
     assert.throws(()=>requireCurrentParentOwner(held,forum,f.genesis,verify),/missing-parent-owner/);
 });
+
+test('a current forum owner can append one fresh signed contributor pair under the graph fence', async () => {
+  const {execFileSync} = await import('node:child_process');
+  const {readFileSync} = await import('node:fs');
+  const {grantSoul, postSoul} = await import('sociacl-ids');
+  const {signOwnerSeeGrant, signOwnerPostGrant} = await import('sociacl-ids/owner-chain');
+  const {statementGraph} = await import('./statement-graph.mjs');
+  const f = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
+  const {forum, rows} = JSON.parse(execFileSync(process.execPath,
+    [new URL('./owner-statement-fixture.mjs', import.meta.url).pathname]));
+  const contributor = f.peerBinding.principal;
+  const accounts = new Map([f.binding, f.peerBinding].map(genesis => [genesis.principal,
+    {genesis, rotations: [], links: new Map(), ownRevokes: [], entries: []}]));
+  const contextFor = account => ({jwks: f.jwks, policy: f.policy, pinnedIss: new Set(f.pinnedIss),
+    links: account.links, revocations: [], genesisEpubBindings: [account.genesis], now: f.now,
+    history: () => ({ok: false, reason: 'missing-history'})});
+  const scalar = Buffer.alloc(32);
+  scalar[31] = 2;
+  const sessionKey = rows[0].record.nextKey;
+  const at = f.now;
+  const makeGrant = (kind, patch = {}, key = sessionKey, secret = scalar) => {
+    const record = {object: forum, owner: f.genesis, accessor: contributor, stated: 1,
+      issuedAt: at, hamState: at, from: at, until: at + 86400, ...patch};
+    const signed = (kind === 'see' ? signOwnerSeeGrant : signOwnerPostGrant)(record, secret, key);
+    assert.ok(signed.ok, signed.reason);
+    return {kind, record: signed.value,
+      soul: (kind === 'see' ? grantSoul : postSoul)(record.owner, record.object, record.accessor)};
+  };
+  const pair = [makeGrant('see'), makeGrant('post')];
+  const append = (candidates, held = rows, options = {}, now = at) => statementGraph(accounts, contextFor, now,
+    {forum, rows: held, candidates, statementOnly: true, rotationMode: 'owner-chain', ...options});
+  const accepted = append(pair);
+  assert.equal(accepted.retainedRows.length, rows.length + 2);
+  assert.deepEqual(append(pair, accepted.retainedRows).retainedRows, accepted.retainedRows);
+  assert.throws(() => append(pair, rows, {}, at + 61), /contributor-grant-denied/);
+  for (const candidates of [pair.slice(0, 1), [pair[0], pair[0]], [...pair, rows[1]],
+    [pair[0], makeGrant('post', {accessor: f.genesis})],
+    [pair[0], makeGrant('post', {until: at + 86401})],
+    [pair[0], makeGrant('post', {stated: 0})],
+    [pair[0], makeGrant('post', {object: forum.replace(/.$/, '5')})]]) {
+    assert.throws(() => append(candidates), /contributor-grant-denied/);
+  }
+  assert.throws(() => append(pair, rows.slice(0, 1)), /missing-parent-owner/);
+  assert.throws(() => append(pair, rows, {forumUpdate: {}}), /statement-denied/);
+  assert.throws(() => append(pair, [...rows, makeGrant('post', {stated: 0})]), /contributor-grant-changed/);
+  scalar[31] = 1;
+  const retired = makeGrant('see', {issuedAt: at - 2, hamState: at - 2, from: at - 2, until: at - 2 + 86400}, f.genesis);
+  assert.throws(() => append([retired, pair[1]]), /retired-key/);
+});

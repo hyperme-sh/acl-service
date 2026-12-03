@@ -24,3 +24,10 @@ test('nonstatement records do not count and unknown/mixed writers deny', () => {
   assert.throws(()=>enforceStatementQuota([], [row()], 'a',[]), /unknown/);
   assert.throws(()=>enforceStatementQuota([], [row('b')], 'a',['a','b']), /invalid/);
 });
+test('bound parent grants share the retained owner quota with child statements', () => {
+  const grants = [row('a', 'see', {object:'forum_test'}), row('a', 'post', {object:'forum_test'})];
+  enforceStatementQuota(Array(126).fill(row()), grants, 'a', ['a', 'b'], 'forum_test');
+  assert.throws(() => enforceStatementQuota(Array(127).fill(row()), grants, 'a', ['a', 'b'], 'forum_test'), /capacity/);
+  assert.throws(() => enforceStatementQuota([...Array(126).fill(row()), ...grants], [row()], 'a', ['a', 'b'], 'forum_test'), /capacity/);
+  assert.throws(() => enforceStatementQuota([], grants, 'a', ['a', 'b'], 'other_forum'), /invalid/);
+});
