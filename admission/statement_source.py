@@ -183,7 +183,7 @@ class StatementSource:
                 self.store._observe_floor(db, principal, head)
             return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
 
-    def enroll_test_signup(self, scope, body, witness, cancel):
+    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None):
         """Admit a new locally generated SEA key for the TEST wallet broker."""
         if not isinstance(body, dict) or set(body) != {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}:
             raise AdmissionRejected("invalid signup")
@@ -228,11 +228,20 @@ class StatementSource:
             # checkpoint. Store only a tenant-local wallet digest in the graph.
             wallet_id = hashlib.sha256(encoded([self.tenant, wallet])).hexdigest()
             signups = doc.setdefault("testSignups", {})
+            run_members = None
+            if run_owner is not None:
+                candidate = doc.get("testSignupRun")
+                if candidate is None or candidate["owner"] != run_owner:
+                    candidate = {"owner": run_owner, "principals": []}
+                run_members = candidate["principals"]
+                doc["testSignupRun"] = candidate
             stored = db.execute("SELECT genesis FROM history_accounts WHERE principal=?", (principal,)).fetchone()
             if signups.get(wallet_id) == principal and stored is not None:
                 known = _record(stored[0])
                 known.pop("attest", None)
                 if encoded(known) == canonical_genesis:
+                    if run_members is not None and principal not in run_members:
+                        raise AdmissionRejected("signup belongs to a different run")
                     return False
             if wallet_id in signups or stored is not None:
                 raise HistoryConflict("signup already bound")
@@ -245,6 +254,10 @@ class StatementSource:
             accounts = self._accounts(db)
             self.verifier(accounts, doc, at, [], False)
             signups[wallet_id] = principal
+            if run_members is not None:
+                if len(run_members) >= 4:
+                    raise AdmissionRejected("device run enrollment capacity")
+                run_members.append(principal)
             document = encoded(doc)
             if len(document) > MAX_BYTES:
                 raise AdmissionRejected("statement source capacity")
@@ -252,6 +265,19 @@ class StatementSource:
             db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
             self._checkpoint(db, scope, row, write=True)
         return True
+
+    def test_signup_actor(self, scope, principal, run_owner, cancel):
+        """Read only the exact run's actor from the canonical signup checkpoint."""
+        at = int(self.clock())
+        guard = lambda: self._guard(at, cancel)
+        with self.store._transaction(write=False, before_commit=guard) as db:
+            _, doc = self._load(db, scope, at)
+            candidate = doc.get("testSignupRun")
+            allowed = (doc.get("rotationMode") == "owner-chain" and candidate is not None
+                       and candidate["owner"] == run_owner and principal in candidate["principals"])
+            if not allowed:
+                return False
+            return db.execute("SELECT 1 FROM history_accounts WHERE principal=?", (principal,)).fetchone() is not None
 
     def append(self, scope, at, fence, rows, cancel=lambda: None, *, statement_only=True):
         return self._append(scope, at, fence, rows, cancel, statement_only=statement_only)

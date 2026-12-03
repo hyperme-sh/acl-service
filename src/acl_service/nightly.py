@@ -35,8 +35,14 @@ def install(app):
         return
     require(len(raw.encode()) <= 65536)
     authority = Authority(json.loads(raw), 'acl')
+    signup_paths = {
+        ('POST', f'/api/v1/acl/sociacl/statements/{scope}/{action}')
+        for (_, _, scope), binding in (getattr(app.state, "statement_bindings", None) or {}).items() if binding.test_signup
+        for action in ('test-signup', 'test-signup-actor')
+    }
     app.add_middleware(RunMiddleware, authority=authority,
-        paths={('POST', PATH + action) for action in ('state', 'current', 'wallet-state', 'wallet-current')} | MEDIA_PATHS | CONTACT_PATHS, control_path=CONTROL)
+        paths={('POST', PATH + action) for action in ('state', 'current', 'wallet-state', 'wallet-current')}
+        | MEDIA_PATHS | CONTACT_PATHS | signup_paths, control_path=CONTROL)
 
 
 def check_scope(tenant, subject, scope=None):

@@ -44,6 +44,15 @@ class StatementUnits(unittest.TestCase):
         with self.assertRaisesRegex(AdmissionRejected, 'another tenant'):
             StatementSource(already_provisioned, str(uuid4()))
 
+    def test_signup_actor_is_bound_to_the_exact_run_and_generation(self):
+        owner = {"run": "100-1-s3rch-device-transfer", "generation": "a" * 64}
+        doc = {"rotationMode": "owner-chain", "testSignupRun": {"owner": owner, "principals": ["owner"]}}
+        self.source._load = Mock(return_value=(None, doc))
+        self.assertTrue(self.source.test_signup_actor("forum", "owner", owner, lambda: None))
+        self.assertFalse(self.source.test_signup_actor("forum", "missing", owner, lambda: None))
+        self.assertFalse(self.source.test_signup_actor("forum", "owner", {**owner, "generation": "b" * 64}, lambda: None))
+        self.assertFalse(self.source.test_signup_actor("forum", "owner", {**owner, "run": "100-2-s3rch-device-transfer"}, lambda: None))
+
     def test_identity_change_invalidates_fence(self):
         fence = self.source.read('forum', 100)['fence']
         self.store.append('owner', 0, b'{"kind":"revoke"}')
