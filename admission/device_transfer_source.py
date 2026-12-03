@@ -38,7 +38,8 @@ class DeviceTransferSource:
         device_transfer = True
         if wallet_proof is not None:
             challenge = wallet_proof['challenge']
-            if binding is not None and challenge['session'] != binding['session']:
+            if binding is not None and (challenge['session'] != binding['session'] or
+                    (challenge['role'] == 'receiver' and challenge['transcript'] != binding['transcript'])):
                 raise AdmissionRejected('transfer session refused')
             device_transfer = dict(scope=scope, challenge=challenge, signature=wallet_proof['signature'])
         with self.store._transaction(write=False, before_commit=guard) as db:

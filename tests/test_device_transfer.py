@@ -80,7 +80,7 @@ def test_live_eligibility_policy_and_missing_configuration():
 async def test_wallet_route_requires_its_own_binding_and_explicit_permission():
     app, source, user = setup()
     challenge = {
-        'wallet': '0x' + '1' * 40, 'role': 'receiver', 'session': 'a' * 43, 'nonce': 'n' * 43,
+        'wallet': '0x' + '1' * 40, 'role': 'receiver', 'session': 'a' * 43, 'transcript': 't' * 43, 'nonce': 'n' * 43,
         'issuedAt': 100, 'expiresAt': 120,
     }
     proof = {'challenge': challenge, 'signature': '0x' + '1' * 130}

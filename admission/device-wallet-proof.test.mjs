@@ -15,6 +15,7 @@ const challenge = {
   wallet: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
   role: 'receiver',
   session: 's'.repeat(43),
+  transcript: 't'.repeat(43),
   nonce: 'n'.repeat(43),
   issuedAt: 10,
   expiresAt: 70,
@@ -33,7 +34,7 @@ test('wallet proof authorizes the exact role, scope and pairing challenge only',
   assert.equal(verifyDeviceWalletProof(scope, 'other', challenge, signature, 15), false);
   for (const patch of [
     { wallet: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' },
-    { role: 'sender' }, { session: 'q'.repeat(43) }, { nonce: 'x'.repeat(43) },
+    { role: 'sender' }, { session: 'q'.repeat(43) }, { transcript: 'q'.repeat(43) }, { nonce: 'x'.repeat(43) },
     { issuedAt: 16 }, { expiresAt: 311 },
   ]) {
     assert.equal(verifyDeviceWalletProof(scope, principal, { ...challenge, ...patch }, signature, 15), false);

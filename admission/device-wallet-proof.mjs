@@ -19,6 +19,7 @@ export function walletTransferMessage(scope, principal, challenge) {
     'Wallet: ' + challenge.wallet,
     'Role: ' + challenge.role,
     'Pairing session: ' + challenge.session,
+    'Pairing transcript: ' + challenge.transcript,
     'Browser challenge: ' + challenge.nonce,
     'Issued at: ' + challenge.issuedAt,
     'Expires at: ' + challenge.expiresAt,
@@ -27,10 +28,12 @@ export function walletTransferMessage(scope, principal, challenge) {
 
 export function verifyDeviceWalletProof(scope, principal, challenge, signature, now) {
   if (!challenge || typeof challenge !== 'object' || Array.isArray(challenge) ||
-      Object.keys(challenge).length !== 6 || !parseEip55(challenge.wallet).ok ||
+      Object.keys(challenge).length !== 7 || !parseEip55(challenge.wallet).ok ||
       !['sender', 'receiver'].includes(challenge.role) ||
       typeof challenge.session !== 'string' || !contextToken.test(challenge.session) ||
       typeof challenge.nonce !== 'string' || !contextToken.test(challenge.nonce) ||
+      (challenge.role === 'sender' ? challenge.transcript !== '' :
+        typeof challenge.transcript !== 'string' || !contextToken.test(challenge.transcript)) ||
       !Number.isSafeInteger(challenge.issuedAt) || !Number.isSafeInteger(challenge.expiresAt) ||
       !Number.isSafeInteger(now) || !(0 <= challenge.issuedAt && challenge.issuedAt <= now &&
       now < challenge.expiresAt && challenge.expiresAt <= challenge.issuedAt + 300) ||

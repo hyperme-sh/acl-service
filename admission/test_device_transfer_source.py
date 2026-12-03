@@ -67,7 +67,7 @@ class TransferTests(unittest.TestCase):
 
     def test_wallet_read_passes_original_signature_and_checks_pairing_session(self):
         self.policy['activePrincipals'] = []
-        proof = {'challenge': {'wallet': '0x' + '1' * 40, 'session': 's', 'expiresAt': 102}, 'signature': 'proof'}
+        proof = {'challenge': {'wallet': '0x' + '1' * 40, 'session': 's', 'role': 'receiver', 'transcript': 't', 'expiresAt': 102}, 'signature': 'proof'}
         response = self.read(wallet_proof=proof)
         self.assertEqual(response['checkpoint']['validUntil'], 102000)
         self.assertEqual(self.verify.call_args.kwargs['deviceTransfer'],
