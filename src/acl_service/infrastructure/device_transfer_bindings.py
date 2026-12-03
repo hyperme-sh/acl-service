@@ -48,7 +48,7 @@ def policy_reader(path, *, wallet=False):
     return read
 
 
-def _source(settings, policy):
+def _source(settings, policy, *, statements=False):
     for name in ('history_admission','statement_source','device_transfer_source'):
         path = Path('/opt/acl-admission') / (name + '.py')
         if name in sys.modules:
@@ -61,7 +61,7 @@ def _source(settings, policy):
         except BaseException:
             sys.modules.pop(name, None)
             raise
-    store = settings.open()
+    store = settings.open(statements=statements)
     try: return sys.modules['device_transfer_source'].DeviceTransferSource(store, policy)
     except BaseException:
         store.close()
@@ -111,7 +111,8 @@ def load_device_transfer_bindings(environ=None, *, source_factory=None):
             if (row.tenant, row.subject) in result:
                 raise ValueError('duplicate transfer subject')
             if key not in sources:
-                sources[key] = (source_factory or _source)(settings, policy_reader(row.policy_file, wallet=wallet))
+                policy = policy_reader(row.policy_file, wallet=wallet)
+                sources[key] = source_factory(settings, policy) if source_factory else _source(settings, policy, statements=wallet)
             result[(row.tenant, row.subject)] = DeviceTransferBinding(row.principal, sources[key])
         return result
     except Exception:
