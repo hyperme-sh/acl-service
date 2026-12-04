@@ -118,3 +118,12 @@ browser challenge issuance and consumption. ACL revalidates the proof, wallet
 binding, current keys and history on each read, in the protected transaction.
 Neither endpoint accepts or carries a pairing offer, ciphertext, keyring or
 acknowledgement.
+
+Contract wallet proof includes the signed chain ID. Configure the transfer
+policy's `walletChainId` and the matching owner-controlled
+`SOCIACL_DEVICE_WALLET_RPC_8453` or `SOCIACL_DEVICE_WALLET_RPC_84532` endpoint
+for deployed Base accounts. For counterfactual accounts, configure the
+corresponding `SOCIACL_DEVICE_WALLET_VALIDATOR_<chain>` address and
+`SOCIACL_DEVICE_WALLET_VALIDATOR_HASH_<chain>` runtime code hash. ACL checks
+the caller's original signature and the current source wallet binding. An
+unconfigured endpoint cannot authorize a contract proof.
