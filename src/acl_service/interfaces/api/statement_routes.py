@@ -27,8 +27,15 @@ class Source(Protocol):
     production_ready: bool
     def read(self, scope, at, cancel): ...
     def append(self, scope, at, fence, rows, cancel): ...
-    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None): ...
+    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None): ...
     def test_signup_actor(self, scope, principal, run_owner, cancel): ...
+
+    def retire_squad_fixture(self, scope, body, cancel):
+        """Retire the disposable fixture and retain its outstanding cleanup targets."""
+
+    def control_squad_fixture(self, scope, body, cancel):
+        """Reserve a fixture or return the fixture that still requires cleanup."""
+
     def append_forum_update(self, scope, at, fence, rows, update, *, authorize_commit, cancel): ...
 
 @dataclass(frozen=True)
@@ -107,10 +114,13 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             run_expires = admitted.get("wallet_expires_at")
         if signup_actor and run_owner is None:
             raise HTTPException(403, "TEST device run required")
-    if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_signup or signup_actor):
+    test_squad = namespace == "statement" and operation == "test-squad-retirement"
+    test_controller = namespace == "statement" and operation == "test-squad-controller"
+    test_fixture = test_signup or signup_actor or test_squad or test_controller
+    if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_fixture):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
-    if test_signup or signup_actor:
+    if test_fixture:
         if not binding.test_signup:
             raise HTTPException(403, "No TEST signup binding")
         permission = "acl:statements:test-signup"
@@ -136,7 +146,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             data = bytearray()
             if floor_operation:
                 limit = 192 * 1024 if floor_batch else 2048
-            elif test_signup or signup_actor:
+            elif test_fixture:
                 limit = 4096
             else:
                 limit = 104000 if forum_update else 70000
@@ -150,7 +160,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 elif signup_actor:
                     if type(body) is not dict or set(body) != {"principal"} or type(body["principal"]) is not str or len(body["principal"]) != 87:
                         raise ValueError()
-                elif not test_signup:
+                elif not test_fixture:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
                     if forum_update:
                         keys.add("update")
@@ -167,6 +177,12 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             elif signup_actor:
                 work = asyncio.create_task(asyncio.to_thread(binding.source.test_signup_actor, scope, body["principal"], run_owner, guard))
                 result = {"admitted": await asyncio.shield(work)}
+            elif test_squad:
+                work = asyncio.create_task(asyncio.to_thread(binding.source.retire_squad_fixture, scope, body, guard))
+                result = await asyncio.shield(work)
+            elif test_controller:
+                work = asyncio.create_task(asyncio.to_thread(binding.source.control_squad_fixture, scope, body, guard))
+                result = await asyncio.shield(work)
             elif floor_read:
                 work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.read, scope, payload, guard))
                 floors = [floor.to_json() if floor is not None else None for floor in await asyncio.shield(work)]
@@ -202,7 +218,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     except HistoryConflict as exc: raise HTTPException(409, "Statement source changed") from exc
     except AdmissionRejected as exc: raise HTTPException(403, "Statement source rejected") from exc
     except StoreRejected as exc:
-        if test_signup or signup_actor:
+        if test_fixture:
             raise HTTPException(503, "TEST signup source unavailable") from exc
         if not floor_operation:
             raise

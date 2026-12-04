@@ -39,6 +39,7 @@
 !admission/group_item_grants.py
 
 !admission/device-transfer.mjs
+!admission/device-wallet-proof.mjs
 !admission/device_transfer_source.py
 
 !admission/group_owner_wrap_source.py

@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from statement_source import StatementSource, encoded
 from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected
 from acl_service.domain.history_store import HistoryConflict
@@ -99,6 +100,57 @@ class GraphContracts(unittest.TestCase):
         held = self.source.read('empty', at)
         with self.assertRaises(AdmissionRejected):
             self.source.append('empty', at, held['fence'], self.rows['roomRows'])
+
+    def test_disposable_signup_is_scoped_and_can_resume_retirement(self):
+        scope, at = 'disposable', self.f['now']
+        fixture = {'id': 'a' * 64, 'until': at + 300}
+        generated = json.loads(subprocess.run(
+            ['node', 'test-signup-fixture.mjs'],
+            input=encoded({'at': at, 'tenant': self.source.tenant, 'scope': scope, 'fixture': fixture}),
+            stdout=subprocess.PIPE, check=True,
+        ).stdout)
+        trust = {key: self.f[key] for key in ('jwks', 'policy', 'pinnedIss')}
+        trust['jwks'] = {'keys': [*trust['jwks']['keys'], generated['jwk']]}
+        self.source.provision(scope, self.rows['forum'], trust, at + 60, exclusive_grant=lambda *args: True)
+        with self.store._transaction(write=True) as db:
+            held, doc = self.source._load(db, scope, at)
+            doc['rotationMode'] = 'owner-chain'
+            self.source._save_scope(db, scope, held, doc)
+        owner, agent = generated['first'], generated['other']
+        body = owner['body']
+        with self.assertRaises(HistoryConflict):
+            self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None)
+        self.assertEqual(self.source.control_squad_fixture(scope, {'action': 'pending'}, lambda: None), {'pending': None})
+        self.assertEqual(self.source.control_squad_fixture(scope, fixture | {'action': 'reserve', 'run': '123'},
+                                                          lambda: None), {'reserved': True})
+        self.assertEqual(self.source.control_squad_fixture(scope, {'action': 'pending'}, lambda: None),
+                         {'pending': fixture | {'run': '123'}})
+        with self.assertRaises(AdmissionRejected):
+            self.source.enroll_test_signup(scope, {key: item for key, item in body.items() if key != 'fixture'},
+                                           lambda *_: owner['attest'], lambda: None)
+        for sample in (owner, agent):
+            self.assertTrue(self.source.enroll_test_signup(scope, sample['body'], lambda *_: sample['attest'], lambda: None))
+            self.assertIsNone(self.store.read(sample['body']['principal']))
+        self.assertFalse(self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None))
+        with self.assertRaises(HistoryConflict):
+            self.source.enroll_test_signup(scope, generated['replacement']['body'],
+                                           lambda *_: generated['replacement']['attest'], lambda: None)
+        active = self.source.read(scope, at)['snapshot']['history']['accounts']
+        self.assertEqual({row['principal'] for row in active},
+                         {self.f['genesis'], body['principal'], agent['body']['principal']})
+        self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'retire'}, lambda: None),
+                         {'state': 'settling'})
+        with self.assertRaises(HistoryConflict):
+            self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None)
+        with patch.object(self.source, 'clock', return_value=at + 11):
+            self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'retire'}, lambda: None),
+                             {'state': 'retiring', 'owner': body['principal'], 'forums': []})
+            self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'finish'}, lambda: None),
+                             {'state': 'closed'})
+            self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'retire'}, lambda: None),
+                             {'state': 'closed'})
+            current = self.source.read(scope, at + 11)['snapshot']['history']['accounts']
+        self.assertEqual({row['principal'] for row in current}, {self.f['genesis']})
 
     def test_signed_room_owner_and_grants_share_the_protected_fence(self):
         at = self.f['now']

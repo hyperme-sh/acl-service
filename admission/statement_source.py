@@ -14,6 +14,9 @@ from acl_service.infrastructure.authority_checkpoint import authority_digest
 
 
 MAX_BYTES = 4 * 1024 * 1024
+MAX_SQUAD_FIXTURES = 8
+SQUAD_FIXTURE_SECONDS = 1800
+SQUAD_WRITE_DRAIN_SECONDS = 10
 
 
 def encoded(value):
@@ -23,6 +26,17 @@ def encoded(value):
 def has_owner_rotation(document, principals):
     return any(row['kind'] == 'owner-rotate' and row['record']['principal'] in principals
                for row in document.get('rows', ()) if isinstance(row, dict) and 'kind' in row)
+
+
+def squad_fixture_binding(value, *, signup):
+    required = {"id", "until", "role"} if signup else {"id", "until", "action"}
+    if (not isinstance(value, dict) or set(value) != required
+            or not isinstance(value["id"], str) or re.fullmatch(r"[0-9a-f]{64}", value["id"]) is None
+            or type(value["until"]) is not int or value["until"] < 1
+            or (value["role"] not in ("owner", "agent") if signup
+                else value["action"] not in ("retire", "finish"))):
+        raise AdmissionRejected("invalid TEST Squad fixture")
+    return value
 
 
 def forum_update(value):
@@ -94,6 +108,37 @@ class StatementSource:
         if not accounts or len(accounts) > 64:
             raise AdmissionRejected("identity capacity")
         return accounts
+
+    @staticmethod
+    def _fixture_accounts(doc):
+        return {account["principal"]: account for fixture in doc.get("testSquadFixtures", {}).values()
+                if fixture["state"] == "active" for account in fixture["accounts"].values()}
+
+    def _scope_accounts(self, db, doc):
+        accounts = self._accounts(db)
+        for principal, account in self._fixture_accounts(doc).items():
+            if principal in accounts:
+                raise AdmissionRejected("TEST Squad principal already has permanent history")
+            accounts[principal] = HistorySnapshot(principal, encoded(account["genesis"]), ())
+        if len(accounts) > 64:
+            raise AdmissionRejected("identity capacity")
+        return accounts
+
+    def _observe_permanent_floors(self, db, doc, heads):
+        transient = self._fixture_accounts(doc)
+        for principal, head in heads.items():
+            if principal not in transient:
+                self.store._observe_floor(db, principal, head)
+            elif head != 0:
+                raise AdmissionRejected("TEST Squad fixture cannot rotate")
+
+    def _save_scope(self, db, scope, held, doc):
+        document = encoded(doc)
+        if len(document) > MAX_BYTES:
+            raise AdmissionRejected("statement source capacity")
+        row = (held[0] + 1, held[1], document)
+        db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
+        self._checkpoint(db, scope, row, write=True)
 
     def _verify(self, accounts, doc, at, candidates, statement_only, update=None):
         principal = next(iter(accounts))
@@ -183,16 +228,17 @@ class StatementSource:
         self._guard(at, cancel)
         with self.store._transaction(write=True, before_commit=lambda: self._guard(at, cancel)) as db:
             row, doc = self._load(db, scope, at)
-            result = self.verifier(self._accounts(db), doc, at, [], False)
+            result = self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
             self._guard(at, cancel)
-            for principal, head in result["heads"].items():
-                self.store._observe_floor(db, principal, head)
+            self._observe_permanent_floors(db, doc, result["heads"])
             return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
 
     def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None):
         """Admit a new locally generated SEA key for the TEST wallet broker."""
-        if not isinstance(body, dict) or set(body) != {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}:
+        required = {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}
+        if not isinstance(body, dict) or set(body) not in (required, required | {"fixture"}):
             raise AdmissionRejected("invalid signup")
+        fixture = squad_fixture_binding(body["fixture"], signup=True) if "fixture" in body else None
         for field, pattern in (
             ("wallet", r"0x[0-9a-f]{40}"),
             ("principal", r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}"),
@@ -211,11 +257,15 @@ class StatementSource:
         principal = body["principal"]
         wallet = body["wallet"]
         authority = f"s3rch-test-signup-v1:https://test.s3r.ch:{self.tenant}:{scope}:{wallet}"
+        if fixture:
+            if not at < fixture["until"] <= at + SQUAD_FIXTURE_SECONDS:
+                raise AdmissionRejected("TEST Squad fixture signup expired")
+            authority += f":squad:{fixture['id']}:{fixture['role']}:{fixture['until']}"
         grant = {"principal": principal, "authority": authority, "nonce": body["nonce"], "expires_at": expires}
         canonical_genesis = encoded(genesis)
 
         def guard():
-            if int(self.clock()) >= expires:
+            if int(self.clock()) >= expires or (fixture and int(self.clock()) >= fixture["until"]):
                 raise HistoryConflict("signup expired")
             cancel()
 
@@ -234,6 +284,12 @@ class StatementSource:
             # checkpoint. Store only a tenant-local wallet digest in the graph.
             wallet_id = hashlib.sha256(encoded([self.tenant, wallet])).hexdigest()
             signups = doc.setdefault("testSignups", {})
+            fixture_accounts = self._fixture_accounts(doc)
+            if fixture:
+                if run_owner is not None:
+                    raise AdmissionRejected("TEST signup authorities cannot be combined")
+                return self._enroll_squad_fixture(db, scope, held, doc, fixture, fixture_accounts, wallet_id,
+                                                  principal, genesis, canonical_genesis, witness, at)
             run_members = None
             if run_owner is not None:
                 candidate = doc.get("testSignupRun")
@@ -256,7 +312,8 @@ class StatementSource:
                     if run_members is not None and principal not in run_members:
                         raise AdmissionRejected("signup belongs to a different run")
                     return False
-            if wallet_id in signups or stored is not None:
+            if (wallet_id in signups or stored is not None or principal in fixture_accounts
+                    or any(account["wallet"] == wallet_id for account in fixture_accounts.values())):
                 raise HistoryConflict("signup already bound")
             if not at - 300 <= genesis["issuedAt"] <= at:
                 raise AdmissionRejected("fresh genesis required")
@@ -264,20 +321,120 @@ class StatementSource:
             self.store._insert_genesis(db, principal, encoded({**genesis, "attest": attestation}))
             # Verify the candidate graph before committing to preserve snapshot
             # size/capacity, complete history and the established owner.
-            accounts = self._accounts(db)
+            accounts = self._scope_accounts(db, doc)
             self.verifier(accounts, doc, at, [], False)
             signups[wallet_id] = principal
             if run_members is not None:
                 if len(run_members) >= 4:
                     raise AdmissionRejected("device run enrollment capacity")
                 run_members.append(principal)
-            document = encoded(doc)
-            if len(document) > MAX_BYTES:
-                raise AdmissionRejected("statement source capacity")
-            row = (held[0] + 1, held[1], document)
-            db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
-            self._checkpoint(db, scope, row, write=True)
+            self._save_scope(db, scope, held, doc)
         return True
+
+    def _enroll_squad_fixture(self, db, scope, held, doc, fixture, active, wallet_id, principal,
+                              genesis, canonical_genesis, witness, at):
+        fixtures = doc.get("testSquadFixtures", {})
+        key, until, role = (fixture[field] for field in ("id", "until", "role"))
+        run = fixtures.get(key)
+        if run is None or run["state"] != "active" or run["until"] != until:
+            raise HistoryConflict("TEST Squad fixture is closed")
+        existing = run["accounts"].get(role)
+        if existing:
+            known = dict(existing["genesis"])
+            known.pop("attest")
+            if existing["principal"] == principal and existing["wallet"] == wallet_id and encoded(known) == canonical_genesis:
+                return False
+            raise HistoryConflict("TEST Squad role already bound")
+        if (wallet_id in doc["testSignups"] or principal in active
+                or any(account["wallet"] == wallet_id for account in active.values())
+                or db.execute("SELECT 1 FROM history_accounts WHERE principal=?", (principal,)).fetchone()):
+            raise HistoryConflict("signup already bound")
+        if not at - 300 <= genesis["issuedAt"] <= at:
+            raise AdmissionRejected("fresh genesis required")
+        attestation = witness(doc["policy"], principal, genesis["epub"], genesis["issuedAt"])
+        run["accounts"][role] = {"principal": principal, "wallet": wallet_id, "genesis": {**genesis, "attest": attestation}}
+        self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
+        self._save_scope(db, scope, held, doc)
+        return True
+
+    def control_squad_fixture(self, scope, body, cancel):
+        if not isinstance(body, dict) or body.get("action") not in ("pending", "reserve"):
+            raise AdmissionRejected("invalid TEST Squad journal request")
+        action = body["action"]
+        keys = {"action"} if action == "pending" else {"action", "id", "until", "run"}
+        if set(body) != keys:
+            raise AdmissionRejected("invalid TEST Squad journal request")
+        at = int(self.clock())
+        with self.store._transaction(write=action == "reserve", before_commit=cancel) as db:
+            held, doc = self._load(db, scope, at)
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("owner-chain signup scope required")
+            fixtures = doc.setdefault("testSquadFixtures", {})
+            pending = next(((key, item) for key, item in fixtures.items() if item["state"] != "closed"), None)
+            if action == "pending":
+                return {"pending": None if pending is None else {
+                    "id": pending[0], "until": pending[1]["until"], "run": pending[1]["run"],
+                }}
+            key, until, run = (body[field] for field in ("id", "until", "run"))
+            squad_fixture_binding({"id": key, "until": until, "role": "owner"}, signup=True)
+            if not at < until <= at + SQUAD_FIXTURE_SECONDS or not isinstance(run, str) or re.fullmatch(r"[1-9][0-9]{0,19}", run) is None:
+                raise AdmissionRejected("invalid TEST Squad reservation")
+            if pending is not None:
+                raise HistoryConflict("a TEST Squad fixture is still pending")
+            fixtures = {name: item for name, item in fixtures.items() if item["until"] > at}
+            if key in fixtures or len(fixtures) >= MAX_SQUAD_FIXTURES:
+                raise HistoryConflict("TEST Squad fixture capacity")
+            fixtures[key] = {"state": "active", "until": until, "run": run, "accounts": {}}
+            doc["testSquadFixtures"] = fixtures
+            self._save_scope(db, scope, held, doc)
+            return {"reserved": True}
+
+    def retire_squad_fixture(self, scope, body, cancel):
+        fixture = squad_fixture_binding(body, signup=False)
+        key, until, action = (fixture[field] for field in ("id", "until", "action"))
+        at = int(self.clock())
+        with self.store._transaction(write=True, before_commit=cancel) as db:
+            held, doc = self._load(db, scope, at)
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("owner-chain signup scope required")
+            run = doc.get("testSquadFixtures", {}).get(key)
+            if run is None or run["state"] == "closed":
+                return {"state": "closed"}
+            if run["until"] != until:
+                raise HistoryConflict("TEST Squad fixture differs")
+            if run["state"] == "active":
+                if action != "retire":
+                    raise HistoryConflict("TEST Squad fixture still active")
+                principals = {account["principal"] for account in run["accounts"].values()}
+                owner = run["accounts"].get("owner", {}).get("principal")
+                forums = sorted({row["record"]["object"] for row in doc["rows"] if row["kind"] == "object"
+                                 and row["record"]["owner"] == owner and row["record"]["object"].startswith("forum_")})
+                if len(forums) > 2 or doc["forum"] in forums:
+                    raise AdmissionRejected("TEST Squad forum scope differs")
+                if any(update["principal"] in principals for update in doc.get("forumUpdates", {}).values()):
+                    raise AdmissionRejected("TEST Squad has hosted updates")
+                doc["rows"] = [row for row in doc["rows"] if row["record"].get("owner") not in principals
+                               and not (row["kind"] in ("see", "post") and row["record"].get("accessor") in principals)]
+                if "delegationRows" in doc:
+                    verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
+                                                trust_at=lambda _: doc["policy"], clock=self.clock)
+                    doc["delegationRows"] = json.loads(verifier._run_verifier(owner, at, retireDelegations={
+                        "rows": doc["delegationRows"], "principals": sorted(principals),
+                    }))
+                github_run = run["run"]
+                run.clear()
+                run.update(state="retiring", until=until, run=github_run, owner=owner, forums=forums,
+                           settledAt=at + SQUAD_WRITE_DRAIN_SECONDS)
+                self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
+                self._save_scope(db, scope, held, doc)
+            if at < run["settledAt"]:
+                return {"state": "settling"}
+            if action == "retire":
+                return {"state": "retiring", "owner": run["owner"], "forums": run["forums"]}
+            run.clear()
+            run.update(state="closed", until=until)
+            self._save_scope(db, scope, held, doc)
+            return {"state": "closed"}
 
     def _retire_test_signup_run(self, db, doc, candidate, at):
         # Only the exclusive successor journal may reach this path. Records
@@ -402,12 +559,11 @@ class StatementSource:
                     updates[key] = update
                     doc["forumUpdates"] = updates
             extra = (update,) if update is not None else ()
-            result = self.verifier(self._accounts(db), doc, at, rows, statement_only, *extra)
+            result = self.verifier(self._scope_accounts(db, doc), doc, at, rows, statement_only, *extra)
             snapshot = result["snapshot"]
             if len(snapshot["rows"]) > 1024 or len(encoded(snapshot)) > MAX_BYTES:
                 raise AdmissionRejected("statement capacity")
-            for principal, head in result["heads"].items():
-                self.store._observe_floor(db, principal, head)
+            self._observe_permanent_floors(db, doc, result["heads"])
             retained = result.get("retainedRows", snapshot["rows"])
             if doc.get(self.row_field, []) == retained:
                 if update is not None and previous is None:
@@ -439,7 +595,7 @@ class StatementSource:
                 raise HistoryConflict("policy source changed")
             self._checkpoint(db, scope, held)
             doc = json.loads(held[2]); doc.update(policy=policy, policyUntil=policy_until)
-            self.verifier(self._accounts(db), doc, at, [], False)
+            self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
             row = (held[0] + 1, held[1], encoded(doc))
             if len(row[2]) > MAX_BYTES:
                 raise AdmissionRejected("policy capacity")

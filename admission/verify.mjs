@@ -7,7 +7,7 @@ import {groupAuthority,groupObjectAuthority,groupPolicyAuthority,groupConsentAut
 // Private subprocess protocol. Policy, snapshot, clock and grant come from the adapter.
 import {readFileSync} from 'node:fs';
 import {statementGraph} from './statement-graph.mjs';
-import {delegationGraph} from './delegation-graph.mjs';
+import {delegationGraph, retireDelegationRows} from './delegation-graph.mjs';
 import {
   checkRotationPublish, historyState, lengthPrefixed, linkId, resolveCurrentKey, MAX_RESOLUTION_INPUT, resolveStoreAccount, resolveWalletLink, verifyKeySignature,
   verifyOidcLink, verifyRevoke, verifyWalletLink, objectPrincipal, verifyObjectRecord, verifyGenesisEpubRequest,
@@ -18,7 +18,8 @@ function requireResult(result) {
   return result.value;
 }
 
-function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup}) {
+function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
+  if (retireDelegations) return JSON.stringify(retireDelegationRows(retireDelegations.rows, retireDelegations.principals));
   if (testSignup === true) {
     const binding = requireResult(verifyGenesisEpubRequest(genesis, principal, genesis.issuedAt, trust.policy));
     const message = requireResult(lengthPrefixed([
