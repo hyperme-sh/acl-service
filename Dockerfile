@@ -24,7 +24,7 @@ COPY src/acl_service/infrastructure/epoch_verifier.py admission/test_epoch_nativ
 WORKDIR /checks
 CMD ["python", "-m", "unittest", "-v", "test_epoch_native"]
 
-FROM node:24.15.0-bookworm-slim AS verifier
+FROM node:26.14.0-bookworm-slim AS verifier
 WORKDIR /opt/acl-admission
 COPY admission/package.json admission/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -35,7 +35,7 @@ COPY admission/rotation_publish_source.py admission/rotation_witness_source.py a
 
 FROM python:3.13-slim-bookworm AS media-contract
 RUN pip install --no-cache-dir cryptography==50.0.2
-RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=verifier /usr/local/bin/node /usr/local/bin/node
 COPY --from=verifier /opt/acl-admission /opt/acl-admission
@@ -61,7 +61,7 @@ COPY .github/workflows/third-party-notices /tmp/notice-supplements
 RUN /build/.venv/bin/python /tmp/prepare_notices.py /notices/python /tmp/notice-supplements
 
 FROM python:3.13-slim-bookworm AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=verifier /usr/local/bin/node /usr/local/bin/node
 RUN node --version
