@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.88.0-bookworm AS epoch-verifier
+FROM rust:1.100.1-bookworm AS epoch-verifier
 WORKDIR /source
 COPY admission/sociacl-native.rev /tmp/sociacl-native.rev
 RUN revision=$(cat /tmp/sociacl-native.rev) \
@@ -17,7 +17,7 @@ RUN mkdir -p /native-notices/cargo /native-notices/owner \
     && test -n "$(find /native-notices/owner -type f -print -quit)"
 
 
-FROM python:3.13-slim-bookworm AS epoch-contract
+FROM python:3.15-slim-bookworm AS epoch-contract
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY --from=epoch-verifier /source/target/release/libsociacl.so /opt/acl-admission/libsociacl.so
 COPY src/acl_service/infrastructure/epoch_verifier.py admission/test_epoch_native.py admission/epoch-fixture.json /checks/
@@ -33,7 +33,7 @@ COPY notices/npm /tmp/npm-notices
 RUN node /tmp/prepare_node_notices.mjs node_modules npm-notices.json /tmp/npm-notices
 COPY admission/rotation_publish_source.py admission/rotation_witness_source.py admission/rotation-witness.mjs admission/signed_store_source.py admission/credential_source.py admission/credential-graph.mjs admission/device_transfer_source.py admission/device-transfer.mjs admission/device-wallet-proof.mjs admission/history_admission.py admission/contact_source.py admission/contact-document.mjs admission/first_media_owner.py admission/verify.mjs admission/group-authority.mjs admission/store-operation.mjs admission/statement_source.py admission/statement-graph.mjs admission/app-object-policy.mjs admission/statement-quota.mjs admission/delegation_source.py admission/delegation-graph.mjs admission/media_source.py admission/group_source.py admission/group_membership.py admission/group_key_source.py admission/group_wrap_source.py admission/group_item_source.py admission/group_owner_wrap_source.py admission/group_item_grants.py ./
 
-FROM python:3.13-slim-bookworm AS media-contract
+FROM python:3.15-slim-bookworm AS media-contract
 RUN pip install --no-cache-dir cryptography==50.0.2
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
@@ -46,9 +46,9 @@ ENV PYTHONPATH=/checks/src:/opt/acl-admission
 WORKDIR /checks
 CMD ["python3", "-m", "unittest", "-v", "test_media_native"]
 
-FROM python:3.13-slim-bookworm AS build
+FROM python:3.15-slim-bookworm AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev make \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
@@ -60,7 +60,7 @@ COPY scripts/prepare_notices.py /tmp/prepare_notices.py
 COPY .github/workflows/third-party-notices /tmp/notice-supplements
 RUN /build/.venv/bin/python /tmp/prepare_notices.py /notices/python /tmp/notice-supplements
 
-FROM python:3.13-slim-bookworm AS runtime
+FROM python:3.15-slim-bookworm AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=verifier /usr/local/bin/node /usr/local/bin/node
