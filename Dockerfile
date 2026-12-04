@@ -48,7 +48,7 @@ CMD ["python3", "-m", "unittest", "-v", "test_media_native"]
 
 FROM python:3.15-slim-bookworm AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev \
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev make \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
