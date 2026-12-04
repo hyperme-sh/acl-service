@@ -24,7 +24,7 @@ COPY src/acl_service/infrastructure/epoch_verifier.py admission/test_epoch_nativ
 WORKDIR /checks
 CMD ["python", "-m", "unittest", "-v", "test_epoch_native"]
 
-FROM node:24.15.0-bookworm-slim AS verifier
+FROM node:26.14.0-bookworm-slim AS verifier
 WORKDIR /opt/acl-admission
 COPY admission/package.json admission/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
