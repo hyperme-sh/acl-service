@@ -54,7 +54,8 @@ def wallet_request_value(action, body):
     if type(proof) is not dict or set(proof) != {'challenge', 'signature'}:
         raise ValueError('invalid wallet proof')
     challenge = proof['challenge']
-    if type(challenge) is not dict or set(challenge) != {'wallet', 'role', 'session', 'transcript', 'nonce', 'issuedAt', 'expiresAt'}:
+    fields = {'wallet', 'role', 'session', 'transcript', 'nonce', 'issuedAt', 'expiresAt'}
+    if type(challenge) is not dict or set(challenge) not in (fields, fields | {'chainId'}):
         raise ValueError('invalid wallet challenge')
     shapes = {
         'wallet': r'0x[0-9a-fA-F]{40}', 'role': r'sender|receiver',
@@ -70,6 +71,9 @@ def wallet_request_value(action, body):
     if any(type(challenge[field]) is not int or not 0 <= challenge[field] <= 9007199254740
            for field in ('issuedAt', 'expiresAt')):
         raise ValueError('invalid wallet challenge time')
-    if type(proof['signature']) is not str or not re.fullmatch(r'0x[0-9a-fA-F]{130}', proof['signature']):
+    if 'chainId' in challenge and (type(challenge['chainId']) is not int or challenge['chainId'] not in (8453, 84532)):
+        raise ValueError('invalid wallet chain')
+    signature_pattern = r'0x(?:[0-9a-fA-F]{2}){1,16384}' if 'chainId' in challenge else r'0x[0-9a-fA-F]{130}'
+    if type(proof['signature']) is not str or not re.fullmatch(signature_pattern, proof['signature']):
         raise ValueError('invalid wallet signature')
     return request_value(action, body['request']), proof

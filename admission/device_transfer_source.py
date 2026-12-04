@@ -1,10 +1,12 @@
 """Read-only transfer authority over the existing checkpointed identity source."""
+import asyncio
 import hashlib
 import json
 import time
 from history_admission import HistoryAdmission, _record, _peer_inputs
 from statement_source import StatementSource, encoded
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
+from acl_service.infrastructure.device_wallet_rpc import verify_chain_wallet
 from acl_service.infrastructure.authority_checkpoint import authority_digest
 
 
@@ -41,7 +43,13 @@ class DeviceTransferSource:
             if binding is not None and (challenge['session'] != binding['session'] or
                     (challenge['role'] == 'receiver' and challenge['transcript'] != binding['transcript'])):
                 raise AdmissionRejected('transfer session refused')
-            device_transfer = dict(scope=scope, challenge=challenge, signature=wallet_proof['signature'])
+            chain_verified = 'chainId' in challenge
+            if chain_verified:
+                asyncio.run(verify_chain_wallet(scope, principal, wallet_proof, self.clock))
+                at = int(self.clock())
+                guard()
+            device_transfer = dict(scope=scope, challenge=challenge, signature=wallet_proof['signature'],
+                                   chainVerified=chain_verified)
         with self.store._transaction(write=False, before_commit=guard) as db:
             accounts = self._accounts(db)
             account = accounts.get(principal)

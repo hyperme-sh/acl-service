@@ -95,7 +95,10 @@ function verify({principal, trust, now, genesis, entries, record, grant, signatu
   if (deviceTransfer === true) return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal));
   if (deviceTransfer !== undefined) {
     const {challenge, scope, signature} = deviceTransfer;
-    if (!verifyDeviceWalletProof(scope, principal, challenge, signature, now)) throw Error('transfer-refused');
+    const verified = challenge.chainId === undefined
+      ? verifyDeviceWalletProof(scope, principal, challenge, signature, now)
+      : deviceTransfer.chainVerified === true && challenge.issuedAt <= now && now < challenge.expiresAt;
+    if (!verified) throw Error('transfer-refused');
     return JSON.stringify(deviceTransferState(accounts, contextFor, now, principal,
       deviceTransfer.testSignupBinding === true ? undefined : challenge.wallet));
   }
