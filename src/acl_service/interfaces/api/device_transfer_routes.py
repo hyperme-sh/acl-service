@@ -51,9 +51,8 @@ async def device_transfer(action: str, request: Request,
                     or request.headers.get('content-encoding','identity') != 'identity'):
                 raise refused(415, 'Expected uncompressed JSON')
             data = bytearray()
-            maximum = 40000 if wallet else 4096
             async for chunk in request.stream():
-                if len(data) + len(chunk) > maximum: raise refused(413, 'Transfer request too large')
+                if len(data) + len(chunk) > 4096: raise refused(413, 'Transfer request too large')
                 data.extend(chunk)
             try:
                 body = json.loads(data.decode('utf-8'), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)

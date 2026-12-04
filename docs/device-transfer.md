@@ -110,7 +110,7 @@ wallet transfers require an active, unambiguous wallet link in the protected
 identity history.
 
 The service calls `wallet-state` or `wallet-current` with `{request,walletProof}`.
-The proof contains the original EIP-191 signature and the short-lived browser
+The proof contains the wallet’s original EOA EIP-191 signature and the short-lived browser
 challenge. ACL verifies the signature against the configured site scope, the
 stable principal, the sender or receiver role and the pairing session. The
 browser's proof is scoped to read-only transfer authority. The service owns
@@ -118,12 +118,3 @@ browser challenge issuance and consumption. ACL revalidates the proof, wallet
 binding, current keys and history on each read, in the protected transaction.
 Neither endpoint accepts or carries a pairing offer, ciphertext, keyring or
 acknowledgement.
-
-Contract wallet proof includes the signed chain ID. Configure the transfer
-policy's `walletChainId` and the matching owner-controlled
-`SOCIACL_DEVICE_WALLET_RPC_8453` or `SOCIACL_DEVICE_WALLET_RPC_84532` endpoint
-for deployed Base accounts. For counterfactual accounts, configure the
-corresponding `SOCIACL_DEVICE_WALLET_VALIDATOR_<chain>` address and
-`SOCIACL_DEVICE_WALLET_VALIDATOR_HASH_<chain>` runtime code hash. ACL checks
-the caller's original signature and the current source wallet binding. An
-unconfigured endpoint cannot authorize a contract proof.
