@@ -43,7 +43,7 @@ jobs:
           expected=$(cd "$RELEASE_CANDIDATE_DIR" && sha256sum -- *.whl *.tar.gz)
           bash scripts/anonymous-command.sh env UV_PROJECT_ENVIRONMENT="$PWD/.venv" UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/acl-python" RELEASE_CANDIDATE_DIR="$RELEASE_CANDIDATE_DIR" PREPARATION_EVIDENCE_DIR="$PREPARATION_EVIDENCE_DIR" bash scripts/check-package.sh
           (cd "$RELEASE_CANDIDATE_DIR" && sha256sum --check <<< "$expected")
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
       - name: Check out the matching SociACL recipient contract
