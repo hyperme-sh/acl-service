@@ -90,3 +90,21 @@ class ContactSourceTests(unittest.TestCase):
             s.write('tenant','owner','owner','vault',100,0,b'x'*28,'sig','ab'*32)
         s._verify.assert_not_called()
         s.journal.write.assert_not_called()
+
+    def test_run_actor_snapshot_is_bound_to_the_contact_fence(self):
+        from acl_service.domain.history_store import HistorySnapshot
+        from unittest.mock import patch
+
+        store, _ = source()
+        store._fence = ContactSource._fence.__get__(store)
+        store.store.source = 'source'
+        store.trust_at = lambda at: {}
+        actors = {'owner': HistorySnapshot('owner', b'{"genesis":1}', ())}
+        with patch('contact_source.authority_digest', return_value=b'x' * 32):
+            head = store.read('tenant', 'owner', 'owner', 'vault', 100, run_actors=actors)
+            self.assertIs(store._verify.call_args.kwargs['run_actors'], actors)
+            changed = {'owner': HistorySnapshot('owner', b'{"genesis":2}', ())}
+            with self.assertRaises(HistoryConflict):
+                store.write('tenant', 'owner', 'owner', 'vault', 100, 0, b'x' * 28, 'sig',
+                            head['fence'], run_actors=changed)
+        store.journal.write.assert_not_called()

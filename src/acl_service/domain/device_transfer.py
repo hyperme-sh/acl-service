@@ -44,3 +44,32 @@ def request_value(action, body):
     revision = body.get('expectedRevision')
     if 'expectedRevision' in body and (type(revision) is not str or not re.fullmatch('[a-f0-9]{64}', revision)): raise ValueError('invalid checkpoint')
     return scope_value(b['scope']), identity_value(b['identity']), b, revision
+
+
+def wallet_request_value(action, body):
+    """The protected service caller forwards the original browser signature."""
+    if type(body) is not dict or set(body) != {'request', 'walletProof'}:
+        raise ValueError('invalid wallet transfer request')
+    proof = body['walletProof']
+    if type(proof) is not dict or set(proof) != {'challenge', 'signature'}:
+        raise ValueError('invalid wallet proof')
+    challenge = proof['challenge']
+    if type(challenge) is not dict or set(challenge) != {'wallet', 'role', 'session', 'transcript', 'nonce', 'issuedAt', 'expiresAt'}:
+        raise ValueError('invalid wallet challenge')
+    shapes = {
+        'wallet': r'0x[0-9a-fA-F]{40}', 'role': r'sender|receiver',
+        'session': r'[A-Za-z0-9_-]{43}', 'nonce': r'[A-Za-z0-9_-]{43}',
+    }
+    if any(type(challenge[field]) is not str or not re.fullmatch(pattern, challenge[field])
+           for field, pattern in shapes.items()):
+        raise ValueError('invalid wallet challenge fields')
+    transcript = challenge['transcript']
+    if type(transcript) is not str or (challenge['role'] == 'sender' and transcript != '') or (
+            challenge['role'] == 'receiver' and not re.fullmatch(r'[A-Za-z0-9_-]{43}', transcript)):
+        raise ValueError('invalid wallet transcript')
+    if any(type(challenge[field]) is not int or not 0 <= challenge[field] <= 9007199254740
+           for field in ('issuedAt', 'expiresAt')):
+        raise ValueError('invalid wallet challenge time')
+    if type(proof['signature']) is not str or not re.fullmatch(r'0x[0-9a-fA-F]{130}', proof['signature']):
+        raise ValueError('invalid wallet signature')
+    return request_value(action, body['request']), proof

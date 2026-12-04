@@ -97,7 +97,7 @@ def test_installed_nightly_media_routes_are_explicit(monkeypatch):
     monkeypatch.setattr(nightly, '_subjects', frozenset())
     app = FastAPI()
     acl_nightly.install(app)
-    paths = app.user_middleware[0].kwargs['paths']
+    paths = next(entry.kwargs['paths'] for entry in app.user_middleware if entry.cls is RunMiddleware)
     assert ('POST', acl_nightly.MEDIA + 'allocate') in paths
     assert ('POST', acl_nightly.MEDIA + 'read-wrap') in paths
     for action in ('catalog', 'view', 'mutate', 'publish-wrap', 'registration', 'delete-view', 'delete', 'cleanup'):

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 """ASGI transport units with substituted auth and contact source; no services."""
 import asyncio
 import base64
@@ -94,3 +95,48 @@ async def test_configuration_uses_only_authenticated_binding():
         assert response.status_code==200
         assert source.configuration.call_args.args[:3]==(str(TENANT),OWNER,100)
         assert (await client.post('/acl/sociacl/contacts/config',json={'evaluatedAt':100,'principal':'other'})).status_code==400
+
+
+@pytest.mark.asyncio
+async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
+    from acl_service.interfaces.api import contact_routes
+
+    app, source = setup()
+    app.state.contact_bindings = {(TENANT, 'reader'): ContactBinding(None, source, 'signup')}
+    registry = Mock()
+    active = False
+    @contextmanager
+    def authority(scope, run, guard):
+        nonlocal active
+        active = True
+        try:
+            assert scope == 'signup' and run == {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64}
+            yield {OWNER: object()}, {}
+        finally:
+            active = False
+
+    baseline = source.read.return_value
+    def read_during_authority(*args, **kwargs):
+        assert active
+        return baseline
+
+    source.read.side_effect = read_during_authority
+    registry.test_signup_authority.side_effect = authority
+    app.state.statement_bindings = {(TENANT, 'signup', 'signup'): SimpleNamespace(source=registry, test_signup=True)}
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        sub='reader', scopes=['acl:identity:contacts:run'])
+    state = None
+    monkeypatch.setattr(contact_routes, 'current_binding', lambda: state)
+    request = {**body(), 'reader': OWNER}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://unit') as client:
+        url = '/acl/sociacl/contacts/read'
+        assert (await client.post(url, json=request)).status_code == 403
+        state = {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64,
+                 'scope': {'suite': 's3rch-device-transfer', 'tenant': str(TENANT)}}
+        assert (await client.post(url, json={**request, 'reader': 'c' * 43 + '.' + 'd' * 43})).status_code == 403
+        source.read.assert_not_called()
+        assert (await client.post(url, json=request)).status_code == 200
+        assert source.read.call_args.args[:5] == (str(TENANT), OWNER, OWNER, 'vault', 100)
+        assert not active
+        state['scope']['suite'] = 'flags-s3rch-browser'
+        assert (await client.post(url, json=request)).status_code == 403

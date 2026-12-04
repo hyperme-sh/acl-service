@@ -1,5 +1,6 @@
 """Transaction units; the cryptographic subprocess is stubbed."""
 from contextlib import contextmanager
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,36 @@ class StatementUnits(unittest.TestCase):
         self.assertTrue(source.production_ready)
         with self.assertRaisesRegex(AdmissionRejected, 'another tenant'):
             StatementSource(already_provisioned, str(uuid4()))
+
+    def test_signup_actor_is_bound_to_the_exact_run_and_generation(self):
+        owner = {"run": "100-1-s3rch-device-transfer", "generation": "a" * 64}
+        doc = {"rotationMode": "owner-chain", "testSignupRun": {"owner": owner, "principals": ["owner"]}}
+        self.source._load = Mock(return_value=(None, doc))
+        self.assertTrue(self.source.test_signup_actor("forum", "owner", owner, lambda: None))
+        self.assertFalse(self.source.test_signup_actor("forum", "missing", owner, lambda: None))
+        self.assertFalse(self.source.test_signup_actor("forum", "owner", {**owner, "generation": "b" * 64}, lambda: None))
+        self.assertFalse(self.source.test_signup_actor("forum", "owner", {**owner, "run": "100-2-s3rch-device-transfer"}, lambda: None))
+        doc['rows'] = [{'kind': 'owner-rotate', 'record': {'principal': 'owner'}}]
+        with self.assertRaisesRegex(AdmissionRejected, 'fresh actor history changed'):
+            self.source.test_signup_actor("forum", "owner", owner, lambda: None)
+
+    def test_retire_only_expired_unmodified_run_actors(self):
+        previous = {'expiresAt': 100, 'principals': ['fixture']}
+        doc = {'testSignups': {'fixture-wallet': 'fixture', 'ordinary-wallet': 'owner'}}
+        db = Mock()
+        with self.assertRaises(HistoryConflict):
+            self.source._retire_test_signup_run(db, doc, previous, 99)
+        db.execute.assert_not_called()
+
+        result = db.execute.return_value
+        result.fetchone.return_value = None
+        empty = hashlib.sha256(b'').digest()
+        result.fetchall.return_value = [('recovery', 0, empty), ('wraps', 0, empty)]
+        result.rowcount = 1
+        self.source._retire_test_signup_run(db, doc, previous, 100)
+        self.assertEqual(doc['testSignups'], {'ordinary-wallet': 'owner'})
+        deletions = [call.args[1] for call in db.execute.call_args_list if call.args[0].startswith('DELETE ')]
+        self.assertEqual(deletions, [('fixture',)] * 3)
 
     def test_identity_change_invalidates_fence(self):
         fence = self.source.read('forum', 100)['fence']

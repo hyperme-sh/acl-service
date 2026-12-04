@@ -92,3 +92,29 @@ The CI consumer contract issues a real Auth tenant token and submits it through
 ACL's native bearer dependencies. Ordinary membership tokens refuse, and grant
 removal or membership revocation prevents subsequent reads. This source change
 installs no grant, account binding, reader case or live route.
+
+## Direct wallet proof
+
+A version 2 transfer binding maps an explicit tenant and service subject to the
+existing protected source and policy. Binding rows have `tenant`, `subject`,
+`postgresFile`, `policyFile` and an explicit `store` of `media` or `statement`. The service must have the dedicated
+`acl:identity:transfer:wallet` scope. Version 2 binds the service to a source
+and the wallet signature to the principal. Version 1 retains its existing
+per-person bindings.
+
+The version 2 policy uses the same trust and exact scope fields. For the
+canonical TEST signup broker it may also name `testSignupScope`. This is
+limited to the exact `https://test.s3r.ch` source and destination. ACL checks
+the wallet binding in the existing checkpointed statement document. Other
+wallet transfers require an active, unambiguous wallet link in the protected
+identity history.
+
+The service calls `wallet-state` or `wallet-current` with `{request,walletProof}`.
+The proof contains the wallet’s original EOA EIP-191 signature and the short-lived browser
+challenge. ACL verifies the signature against the configured site scope, the
+stable principal, the sender or receiver role and the pairing session. The
+browser's proof is scoped to read-only transfer authority. The service owns
+browser challenge issuance and consumption. ACL revalidates the proof, wallet
+binding, current keys and history on each read, in the protected transaction.
+Neither endpoint accepts or carries a pairing offer, ciphertext, keyring or
+acknowledgement.

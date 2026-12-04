@@ -41,3 +41,8 @@ test('competing eligible wallet principals cannot use newest-wins',()=>{
   assert.notEqual(result.status,0);
  }
 });
+
+test('protected device transfer rejects a wallet claim without a signature',()=>{
+ const result=run(wallet,[f.wallet],{deviceTransfer:{challenge:{wallet:wallet.address}}});
+ assert.notEqual(result.status,0);
+});

@@ -9,7 +9,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from auth_service.schemas import AuthMeResponse
+from controlplane_identity.nightly import current_binding
 from acl_service.deps import get_current_user, require_matched_tenant
+from acl_service.wallet_journal import require_wallet_journal_active
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.keyring_store import StoreRejected
 from acl_service.infrastructure.forum_commit import REQUEST_SECONDS
@@ -25,7 +27,11 @@ class Source(Protocol):
     production_ready: bool
     def read(self, scope, at, cancel): ...
     def append(self, scope, at, fence, rows, cancel): ...
-    def enroll_test_signup(self, scope, body, witness, cancel): ...
+    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None) -> bool:
+        """Enroll a wallet-backed actor in the selected TEST scope."""
+
+    def test_signup_actor(self, scope, principal, run_owner, cancel) -> bool:
+        """Check the principal against the current TEST run authority."""
 
     def retire_squad_fixture(self, scope, body, cancel):
         """Retire the disposable fixture and retain its outstanding cleanup targets."""
@@ -100,9 +106,20 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     floor_batch = (floor_read or floor_advance) and operation.startswith("owner-chain-floors-")
     floor_operation = floor_read or floor_advance
     test_signup = namespace == "statement" and operation == "test-signup"
+    signup_actor = namespace == "statement" and operation == "test-signup-actor"
+    run_owner = run_expires = None
+    if test_signup or signup_actor:
+        admitted = current_binding()
+        if admitted is not None:
+            if admitted["scope"]["suite"] != "s3rch-device-transfer" or admitted["scope"]["tenant"] != str(tenant):
+                raise HTTPException(403, "TEST device run required")
+            run_owner = {key: admitted[key] for key in ("run", "generation")}
+            run_expires = admitted.get("wallet_expires_at")
+        if signup_actor and run_owner is None:
+            raise HTTPException(403, "TEST device run required")
     test_squad = namespace == "statement" and operation == "test-squad-retirement"
     test_controller = namespace == "statement" and operation == "test-squad-controller"
-    test_fixture = test_signup or test_squad or test_controller
+    test_fixture = test_signup or signup_actor or test_squad or test_controller
     if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_fixture):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
@@ -124,6 +141,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     work = None
     def guard():
         if stopped.is_set(): raise HistoryConflict("request expired")
+        require_wallet_journal_active()
     try:
         async with asyncio.timeout(1.5):
             if request.headers.get("content-type", "").split(";")[0] != "application/json" or request.headers.get("content-encoding", "identity") != "identity":
@@ -142,6 +160,9 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
                 if floor_operation:
                     payload = _floor_request(body, advance=floor_advance, batch=floor_batch)
+                elif signup_actor:
+                    if type(body) is not dict or set(body) != {"principal"} or type(body["principal"]) is not str or len(body["principal"]) != 87:
+                        raise ValueError()
                 elif not test_fixture:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
                     if forum_update:
@@ -151,8 +172,14 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                     json.dumps(body, allow_nan=False)
             except (ValueError, RecursionError) as exc: raise HTTPException(400, "Invalid request") from exc
             if test_signup:
-                work = asyncio.create_task(asyncio.to_thread(binding.source.enroll_test_signup, scope, body, binding.test_signup, guard))
+                options = {} if run_owner is None else {"run_owner": run_owner}
+                if run_expires is not None:
+                    options["run_expires"] = run_expires
+                work = asyncio.create_task(asyncio.to_thread(binding.source.enroll_test_signup, scope, body, binding.test_signup, guard, **options))
                 result = {"created": await asyncio.shield(work)}
+            elif signup_actor:
+                work = asyncio.create_task(asyncio.to_thread(binding.source.test_signup_actor, scope, body["principal"], run_owner, guard))
+                result = {"admitted": await asyncio.shield(work)}
             elif test_squad:
                 work = asyncio.create_task(asyncio.to_thread(binding.source.retire_squad_fixture, scope, body, guard))
                 result = await asyncio.shield(work)

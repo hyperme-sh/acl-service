@@ -1,11 +1,12 @@
 """Transfer source unit contracts with a substituted native boundary."""
 import copy
+import hashlib
 import json
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from device_transfer_source import DeviceTransferSource
+from device_transfer_source import DeviceTransferSource, encoded
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict, HistorySnapshot
 
 
@@ -64,3 +65,29 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises(HistoryConflict):self.read(cancel=lambda:(_ for _ in ()).throw(HistoryConflict()))
         self.verify.side_effect=AdmissionRejected('unavailable')
         with self.assertRaises(AdmissionRejected):self.read()
+
+    def test_wallet_read_passes_original_signature_and_checks_pairing_session(self):
+        self.policy['activePrincipals'] = []
+        proof = {'challenge': {'wallet': '0x' + '1' * 40, 'session': 's', 'role': 'receiver', 'transcript': 't', 'expiresAt': 102}, 'signature': 'proof'}
+        response = self.read(wallet_proof=proof)
+        self.assertEqual(response['checkpoint']['validUntil'], 102000)
+        self.assertEqual(self.verify.call_args.kwargs['deviceTransfer'],
+                         {'scope': self.scope, 'challenge': proof['challenge'], 'signature': 'proof'})
+        proof['challenge']['session'] = 'elsewhere'
+        with self.assertRaises(AdmissionRejected):
+            self.read(wallet_proof=proof)
+
+    def test_signup_checkpoint_supplies_current_verifier_trust(self):
+        self.policy.update(testSignupScope='signup', trust={'issuer': 'old'})
+        owner = {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64}
+        wallet = '0x' + '1' * 40
+        proof = {'challenge': {'wallet': wallet, 'session': 's', 'role': 'receiver', 'transcript': 't', 'expiresAt': 102}, 'signature': 'proof'}
+        wallet_id = hashlib.sha256(encoded(['tenant', wallet])).hexdigest()
+        document = {'policy': {'issuer': 'current'}, 'policyUntil': 200, 'rotationMode': 'owner-chain',
+                    'testSignups': {wallet_id: 'owner'}, 'testSignupRun': {'owner': owner, 'principals': ['owner']}}
+        self.source._load = Mock(return_value=((1, b'nonce', encoded(document)), document))
+        with patch('device_transfer_source.HistoryAdmission') as verifier:
+            verifier.return_value._run_verifier.return_value = self.verify.return_value
+            response = self.read(wallet_proof=proof, run_owner=owner)
+            self.assertEqual(response['trust'], document['policy'])
+            self.assertEqual(verifier.call_args.kwargs['trust_at'](self.at), document['policy'])

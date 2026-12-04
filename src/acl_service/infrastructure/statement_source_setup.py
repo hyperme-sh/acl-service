@@ -62,4 +62,7 @@ def _grant_statement_runtime(db, source, runtime_role, *, test_signup=False):
             {checkpoint}.statement_checkpoints TO {role};
     """)
     if test_signup:
-        db.exec_driver_sql(f'GRANT INSERT ON {history}.history_accounts, {checkpoint}.ciphertext_heads TO {role}')
+        db.exec_driver_sql(f'''
+            GRANT INSERT, DELETE ON {history}.history_accounts, {checkpoint}.ciphertext_heads TO {role};
+            GRANT DELETE ON {history}.history_head_floors TO {role};
+        ''')

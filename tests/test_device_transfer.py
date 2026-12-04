@@ -74,3 +74,51 @@ def test_live_eligibility_policy_and_missing_configuration():
         with pytest.raises(AdmissionRejected):reader(110)
         p['scopes'][0]={**SCOPE,'sourceOrigin':'http://unsafe'}
         with pytest.raises(ValueError):reader(100)
+
+
+@pytest.mark.asyncio
+async def test_wallet_route_requires_its_own_binding_and_explicit_permission():
+    app, source, user = setup()
+    challenge = {
+        'wallet': '0x' + '1' * 40, 'role': 'receiver', 'session': 'a' * 43, 'transcript': 't' * 43, 'nonce': 'n' * 43,
+        'issuedAt': 100, 'expiresAt': 120,
+    }
+    proof = {'challenge': challenge, 'signature': '0x' + '1' * 130}
+    request = {'request': BODY, 'walletProof': proof}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://unit') as client:
+        path = '/acl/sociacl/device-transfer/wallet-state'
+        assert (await client.post(path, json=request)).status_code == 403
+        user.scopes = ['acl:identity:transfer:wallet']
+        assert (await client.post(path, json=request)).status_code == 403
+        app.state.device_transfer_bindings = {(TENANT, 'reader'): DeviceTransferBinding(None, source)}
+        for malformed in (BODY, {**request, 'walletProof': {'challenge': challenge}}):
+            assert (await client.post(path, json=malformed)).status_code == 400
+        assert not source.read.called
+        assert (await client.post(path, json=request)).status_code == 200
+        assert source.read.call_args.kwargs == {'wallet_proof': proof}
+        assert source.read.call_args.args[:3] == (OWNER, SCOPE, IDENTITY)
+        user.scopes = ['acl:identity:transfer']
+        assert (await client.post('/acl/sociacl/device-transfer/state', json=BODY)).status_code == 403
+
+
+@pytest.mark.parametrize(('mode', 'statements'), [('statement', True), ('media', False)])
+def test_wallet_binding_opens_the_explicit_source_mode(mode, statements):
+    from acl_service.infrastructure import device_transfer_bindings as binding_module
+
+    config = {
+        'version': 2, 'bindings': [{'tenant': str(TENANT), 'subject': 'wallet-reader',
+                                  'postgresFile': '/postgres', 'policyFile': '/policy', 'store': mode}],
+    }
+    settings = Mock(tenant=str(TENANT), source='statement', history_schema='history',
+                    checkpoint_schema='checkpoint', database_url='dsn')
+    modules = {
+        name: SimpleNamespace(__file__=binding_module.Path('/opt/acl-admission') / (name + '.py'))
+        for name in ('history_admission', 'statement_source', 'device_transfer_source')
+    }
+    modules['device_transfer_source'].DeviceTransferSource = Mock()
+    with patch.dict(binding_module.sys.modules, modules), \
+            patch.object(binding_module, '_private_file', return_value=BytesIO(json.dumps(config).encode())), \
+            patch.object(binding_module, 'read_postgres_settings', return_value=settings):
+        bindings = load_device_transfer_bindings({'SOCIACL_DEVICE_TRANSFER_BINDINGS_FILE': '/bindings'})
+    settings.open.assert_called_once_with(statements=statements)
+    assert bindings[TENANT, 'wallet-reader'].principal is None

@@ -1,4 +1,5 @@
 """Single-tenant signed statement source, colocated with enrolled identity history."""
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -20,6 +21,11 @@ SQUAD_WRITE_DRAIN_SECONDS = 10
 
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def has_owner_rotation(document, principals):
+    return any(row['kind'] == 'owner-rotate' and row['record']['principal'] in principals
+               for row in document.get('rows', ()) if isinstance(row, dict) and 'kind' in row)
 
 
 def squad_fixture_binding(value, *, signup):
@@ -227,7 +233,7 @@ class StatementSource:
             self._observe_permanent_floors(db, doc, result["heads"])
             return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
 
-    def enroll_test_signup(self, scope, body, witness, cancel):
+    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None):
         """Admit a new locally generated SEA key for the TEST wallet broker."""
         required = {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}
         if not isinstance(body, dict) or set(body) not in (required, required | {"fixture"}):
@@ -280,13 +286,31 @@ class StatementSource:
             signups = doc.setdefault("testSignups", {})
             fixture_accounts = self._fixture_accounts(doc)
             if fixture:
+                if run_owner is not None:
+                    raise AdmissionRejected("TEST signup authorities cannot be combined")
                 return self._enroll_squad_fixture(db, scope, held, doc, fixture, fixture_accounts, wallet_id,
                                                   principal, genesis, canonical_genesis, witness, at)
+            run_members = None
+            if run_owner is not None:
+                candidate = doc.get("testSignupRun")
+                if candidate is not None and candidate["owner"] != run_owner:
+                    if run_expires is None:
+                        raise AdmissionRejected("successor journal proof required")
+                    self._retire_test_signup_run(db, doc, candidate, int(self.clock()))
+                    candidate = None
+                if candidate is None:
+                    candidate = {"owner": run_owner, "principals": []}
+                if run_expires is not None:
+                    candidate["expiresAt"] = max(run_expires, candidate.get("expiresAt", 0))
+                run_members = candidate["principals"]
+                doc["testSignupRun"] = candidate
             stored = db.execute("SELECT genesis FROM history_accounts WHERE principal=?", (principal,)).fetchone()
             if signups.get(wallet_id) == principal and stored is not None:
                 known = _record(stored[0])
                 known.pop("attest", None)
                 if encoded(known) == canonical_genesis:
+                    if run_members is not None and principal not in run_members:
+                        raise AdmissionRejected("signup belongs to a different run")
                     return False
             if (wallet_id in signups or stored is not None or principal in fixture_accounts
                     or any(account["wallet"] == wallet_id for account in fixture_accounts.values())):
@@ -300,6 +324,10 @@ class StatementSource:
             accounts = self._scope_accounts(db, doc)
             self.verifier(accounts, doc, at, [], False)
             signups[wallet_id] = principal
+            if run_members is not None:
+                if len(run_members) >= 4:
+                    raise AdmissionRejected("device run enrollment capacity")
+                run_members.append(principal)
             self._save_scope(db, scope, held, doc)
         return True
 
@@ -407,6 +435,65 @@ class StatementSource:
             run.update(state="closed", until=until)
             self._save_scope(db, scope, held, doc)
             return {"state": "closed"}
+
+    def _retire_test_signup_run(self, db, doc, candidate, at):
+        # Only the exclusive successor journal may reach this path. Records
+        # created before the expiry contract lack sufficient cleanup authority.
+        expires = candidate.get("expiresAt")
+        if type(expires) is not int or at < expires:
+            raise HistoryConflict("predecessor signup run has not expired")
+        principals = candidate["principals"]
+        if has_owner_rotation(doc, principals):
+            raise AdmissionRejected("run actor has an owner-chain rotation")
+        signups = doc["testSignups"]
+        for principal in principals:
+            wallets = [wallet for wallet, owner in signups.items() if owner == principal]
+            if (len(wallets) != 1 or db.execute(
+                    "SELECT 1 FROM history_entries WHERE principal = ?", (principal,)).fetchone()
+                    or db.execute("SELECT 1 FROM history_ciphertext WHERE principal = ?", (principal,)).fetchone()
+                    or db.execute("SELECT 1 FROM history_head_floors WHERE principal = ? AND head != 0", (principal,)).fetchone()):
+                raise AdmissionRejected("run actor no longer has an isolated signup history")
+            heads = db.execute("SELECT kind,generation,digest FROM freshness.ciphertext_heads WHERE principal = ?",
+                               (principal,)).fetchall()
+            empty = hashlib.sha256(b"").digest()
+            if set(heads) != {("recovery", 0, empty), ("wraps", 0, empty)}:
+                raise AdmissionRejected("run actor has changed ciphertext checkpoint")
+            db.execute("DELETE FROM freshness.ciphertext_heads WHERE principal = ? AND generation = 0", (principal,))
+            db.execute("DELETE FROM history_head_floors WHERE principal = ? AND head = 0", (principal,))
+            if db.execute("DELETE FROM history_accounts WHERE principal = ?", (principal,)).rowcount != 1:
+                raise HistoryConflict("run actor disappeared")
+            del signups[wallets[0]]
+
+    def test_wallet_transfer_policy(self, scope, at, request_scope):
+        """Read the witness keys for this canonical statement scope without taking a writer lock."""
+        with self.store._transaction(write=False, read_snapshot=True) as db:
+            _, doc = self._load(db, scope, at)
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("wallet transfer needs an owner-chain scope")
+            return {"until": doc["policyUntil"], "trust": doc["policy"],
+                    "scopes": [request_scope], "activePrincipals": [], "testSignupScope": scope}
+
+    @contextmanager
+    def test_signup_authority(self, scope, run_owner, cancel):
+        """Hold the canonical checkpoint through the caller's Contacts transaction."""
+        at = int(self.clock())
+        self._guard(at, cancel)
+        with self.store._transaction(write=False) as db:
+            _, doc = self._load(db, scope, at)
+            candidate = doc.get("testSignupRun")
+            if doc.get("rotationMode") != "owner-chain" or candidate is None or candidate["owner"] != run_owner:
+                yield {}, None
+                return
+            accounts = self._accounts(db)
+            selected = {principal: accounts.get(principal) for principal in candidate["principals"]}
+            if has_owner_rotation(doc, selected) or any(account is None or account.entries for account in selected.values()):
+                raise AdmissionRejected("fresh actor history changed")
+            self._guard(at, cancel)
+            yield selected, doc.get("policy")
+
+    def test_signup_actor(self, scope, principal, run_owner, cancel):
+        with self.test_signup_authority(scope, run_owner, cancel) as (actors, _):
+            return principal in actors
 
     def append(self, scope, at, fence, rows, cancel=lambda: None, *, statement_only=True):
         return self._append(scope, at, fence, rows, cancel, statement_only=statement_only)
