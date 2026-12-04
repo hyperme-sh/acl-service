@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -101,7 +102,7 @@ async def contact_operation(operation: str, request: Request,
             except (ValueError,TypeError,RecursionError) as exc:
                 raise HTTPException(400,'Invalid contact request') from exc
             reader = binding.principal
-            options = {}
+            authority = nullcontext((None, None))
             if scoped:
                 reader = body['reader']
                 if type(reader) is not str or PRINCIPAL.fullmatch(reader) is None or not binding.signup_scope:
@@ -115,18 +116,23 @@ async def contact_operation(operation: str, request: Request,
                     raise HTTPException(503, 'Contact enrollment unavailable')
                 registry = next(iter(candidates.values()))
                 owner_run = {key: run[key] for key in ('run', 'generation')}
-                work = asyncio.create_task(asyncio.to_thread(registry.test_signup_actors, binding.signup_scope, owner_run, guard))
-                actors, trust = await connected_result(request, work, stopped)
-                if reader not in actors or body.get('owner', reader) not in actors or trust is None:
-                    raise HTTPException(403, 'Contact actor refused')
-                options.update(run_actors=actors, run_trust=trust)
-            args=(str(tenant),reader,body.get('owner'),body.get('kind'),body['evaluatedAt'])
-            if operation=='config':
-                work=asyncio.create_task(asyncio.to_thread(binding.source.configuration,str(tenant),reader,body['evaluatedAt'],guard,**options))
-            elif operation=='read':
-                work=asyncio.create_task(asyncio.to_thread(binding.source.read,*args,guard,**options))
-            else:
-                work=asyncio.create_task(asyncio.to_thread(binding.source.write,*args,body['revision'],payload,body['signature'],body['fence'],guard,**options))
+                authority = registry.test_signup_authority(binding.signup_scope, owner_run, guard)
+
+            def run_operation():
+                with authority as (actors, trust):
+                    options = {}
+                    if scoped:
+                        if reader not in actors or body.get('owner', reader) not in actors or trust is None:
+                            raise AdmissionRejected('Contact actor refused')
+                        options.update(run_actors=actors, run_trust=trust)
+                    if operation == 'config':
+                        return binding.source.configuration(str(tenant), reader, body['evaluatedAt'], guard, **options)
+                    args = (str(tenant), reader, body['owner'], body['kind'], body['evaluatedAt'])
+                    if operation == 'read':
+                        return binding.source.read(*args, guard, **options)
+                    return binding.source.write(*args, body['revision'], payload, body['signature'], body['fence'], guard, **options)
+
+            work = asyncio.create_task(asyncio.to_thread(run_operation))
             result=await connected_result(request,work,stopped)
             return JSONResponse(result,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     except AdmissionRejected as exc:raise HTTPException(403,'Contact source refused') from exc

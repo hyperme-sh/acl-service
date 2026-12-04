@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 """ASGI transport units with substituted auth and contact source; no services."""
 import asyncio
 import base64
@@ -103,8 +104,24 @@ async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
     app, source = setup()
     app.state.contact_bindings = {(TENANT, 'reader'): ContactBinding(None, source, 'signup')}
     registry = Mock()
-    registry.test_signup_actors.side_effect = lambda scope, run, guard: (
-        ({OWNER: object()}, {}) if scope == 'signup' and run == {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64} else ({}, None))
+    active = False
+    @contextmanager
+    def authority(scope, run, guard):
+        nonlocal active
+        active = True
+        try:
+            assert scope == 'signup' and run == {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64}
+            yield {OWNER: object()}, {}
+        finally:
+            active = False
+
+    baseline = source.read.return_value
+    def read_during_authority(*args, **kwargs):
+        assert active
+        return baseline
+
+    source.read.side_effect = read_during_authority
+    registry.test_signup_authority.side_effect = authority
     app.state.statement_bindings = {(TENANT, 'signup', 'signup'): SimpleNamespace(source=registry, test_signup=True)}
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
         sub='reader', scopes=['acl:identity:contacts:run'])
@@ -120,5 +137,6 @@ async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
         source.read.assert_not_called()
         assert (await client.post(url, json=request)).status_code == 200
         assert source.read.call_args.args[:5] == (str(TENANT), OWNER, OWNER, 'vault', 100)
+        assert not active
         state['scope']['suite'] = 'flags-s3rch-browser'
         assert (await client.post(url, json=request)).status_code == 403
