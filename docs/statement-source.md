@@ -44,7 +44,7 @@ For PostgreSQL, provision the empty schemas through
 `provision_empty_statement_source` before enrolling the signed roster and
 provisioning the graph. It refuses existing schema names. Runtime bindings
 use the existing `SOCIACL_STATEMENT_BINDINGS_FILE` and the same `tenant`,
-`subject`, `scope` and optional `forumCommit` fields. Select the source with
+`subject`, and `scope` fields. Select the source with
 `postgresFile` in place of `historyFile` and `freshnessFile`. The referenced
 private file uses version 1 of the existing PostgreSQL source format with
 `tenant`, `source`, `databaseUrl`, `historySchema` and `checkpointSchema`.
@@ -129,27 +129,35 @@ operation uses the existing tenant, service subject, scope and graph fence.
 It does not create a forum, enroll accounts, admit owner rotations or
 cancellations, or combine contributor grants with child rows or Plane updates.
 
-## Guarded forum update retention
+## Managed Squad artifact publication
 
-The internal `append_forum_update` entry point stores a verified signed
-statement and its reader rows in the same checkpointed document transaction.
-It requires a trusted caller to hold the current Plane delivery authority
-through commit. The callback bound to that delivery runs before the append
-and again immediately before commit. The source rejects a reused delivery
-sequence with changed content and accepts an identical retry with no new
-rows. This entry point needs a coordinator that can hold Plane's authority
-through the statement transaction. The existing HTTP append remains an
-ACL-only operation.
+On the existing PostgreSQL owner-chain statement binding with a
+`delegationAudience`, set `planePublicationOrigin` to the canonical HTTPS
+Plane gateway origin for that environment. The one binding serves the
+subject's user-owned forums. The retired `forumCommit` configuration and
+`forum-update` HTTP operation are gone.
 
-For a service deployment, add `forumCommit` to the existing statement binding
-entry. The object contains the fixed HTTPS Plane `origin`, `forumId` and an
-absolute owner-only `credentialFile` with the matching `hm_fcm_` credential.
-This enables the scoped `forum-update` operation for that statement subject.
-The route verifies the fenced ACL write before requesting Plane's durable
-decision inside the source write transaction. Authority changes on the ACL
-side serialize through that transaction. Plane orders its decision with pause
-and assignment revocation under the bot row lock. A lost or unavailable
-decision rolls back the ACL write.
+`POST /api/v1/acl/sociacl/statements/{scope}/forum-publication` uses the
+existing service credential and `acl:statements:write`. The request is the
+[Plane publication envelope](https://github.com/hyperme-sh/plane/blob/6abb319d7fae9756bf00dff5275e77213681c3a3/products/hypermesh/docs/squad-forum-delegation.md#managed-artifact-publication)
+with `bot_id` added. ACL uses its authenticated tenant for the signed
+transcript and Plane's tenant header. The digest identifies the exact
+artifact content submitted by the contributor. s3r.ch checks that digest
+against the artifact before saving its revision.
+
+ACL verifies the contributor signature, current see and post grants, and
+the exact unexpired, unrevoked owner delegation in its protected source.
+It releases the source transaction before calling Plane, which also reads
+the delegation journal. Plane orders its decision against cancellation and
+reassignment. ACL rechecks its local authority in a fresh protected
+transaction before returning the same `{"version":1,"digest":"…"}` decision.
+The operation writes no artifact content or project revisions.
+
+Invalid or revoked authority returns 403. A stale or conflicting Plane
+decision returns 409. An unavailable authority or mismatched upstream
+response returns 503. A retry sends the same signed envelope and rechecks
+both authorities. Plane retains the exact delivery and artifact-kind
+decision for matching retries.
 
 
 ## Forum owner-chain floors

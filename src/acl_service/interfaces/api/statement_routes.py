@@ -14,7 +14,7 @@ from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.wallet_journal import require_wallet_journal_active
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.keyring_store import StoreRejected
-from acl_service.infrastructure.forum_commit import REQUEST_SECONDS
+from acl_service.infrastructure.forum_commit import PlanePublicationUnavailable, parse_publication
 from acl_service.infrastructure.forum_owner_chain_floor import (
     OwnerChainFloor, PostgresForumOwnerChainFloors, valid_floor_principal,
 )
@@ -39,13 +39,13 @@ class Source(Protocol):
     def control_squad_fixture(self, scope, body, cancel):
         """Reserve a fixture or return the fixture that still requires cleanup."""
 
-    def append_forum_update(self, scope, at, fence, rows, update, *, authorize_commit, cancel): ...
+    def authorize_publication(self, scope, publication, cancel): ...
 
 @dataclass(frozen=True)
 class StatementBinding:
     scope: str
     source: Source
-    forum_commit: Callable[[dict], Awaitable[None]] | None = None
+    forum_publication: Callable[[dict], Awaitable[None]] | None = None
     owner_chain_floors: PostgresForumOwnerChainFloors | None = None
     delegation_source: Source | None = None
     test_signup: Callable[[dict, str, str, int], str] | None = None
@@ -98,9 +98,9 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     if binding is None or binding.scope != scope or binding.source.tenant != str(tenant):
         raise HTTPException(403, "No statement source binding")
     if not binding.source.production_ready: raise HTTPException(503, "Statement source unavailable")
-    forum_update = namespace == "statement" and operation == "forum-update"
-    if forum_update and binding.forum_commit is None:
-        raise HTTPException(503, "Forum commit authority unavailable")
+    publication = namespace == "statement" and operation == "forum-publication"
+    if publication and (binding.forum_publication is None or binding.delegation_source is None):
+        raise HTTPException(503, "Forum publication authority unavailable")
     floor_read = namespace == "statement" and operation in ("owner-chain-floor-read", "owner-chain-floors-read")
     floor_advance = namespace == "statement" and operation in ("owner-chain-floor-advance", "owner-chain-floors-advance")
     floor_batch = (floor_read or floor_advance) and operation.startswith("owner-chain-floors-")
@@ -120,7 +120,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     test_squad = namespace == "statement" and operation == "test-squad-retirement"
     test_controller = namespace == "statement" and operation == "test-squad-controller"
     test_fixture = test_signup or signup_actor or test_squad or test_controller
-    if operation not in ("snapshot", "append") and not (forum_update or floor_operation or test_fixture):
+    if operation not in ("snapshot", "append") and not (publication or floor_operation or test_fixture):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
     if test_fixture:
@@ -143,7 +143,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
         if stopped.is_set(): raise HistoryConflict("request expired")
         require_wallet_journal_active()
     try:
-        async with asyncio.timeout(1.5):
+        async with asyncio.timeout(6 if publication else 1.5):
             if request.headers.get("content-type", "").split(";")[0] != "application/json" or request.headers.get("content-encoding", "identity") != "identity":
                 raise HTTPException(415, "Expected uncompressed JSON")
             data = bytearray()
@@ -151,8 +151,10 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 limit = 192 * 1024 if floor_batch else 2048
             elif test_fixture:
                 limit = 4096
+            elif publication:
+                limit = 2048
             else:
-                limit = 104000 if forum_update else 70000
+                limit = 70000
             async for chunk in request.stream():
                 if len(data) + len(chunk) > limit: raise HTTPException(413, "Request too large")
                 data.extend(chunk)
@@ -160,13 +162,13 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
                 if floor_operation:
                     payload = _floor_request(body, advance=floor_advance, batch=floor_batch)
+                elif publication:
+                    body = parse_publication(body)
                 elif signup_actor:
                     if type(body) is not dict or set(body) != {"principal"} or type(body["principal"]) is not str or len(body["principal"]) != 87:
                         raise ValueError()
                 elif not test_fixture:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
-                    if forum_update:
-                        keys.add("update")
                     if not isinstance(body, dict) or set(body) != keys or type(body["evaluatedAt"]) is not int:
                         raise ValueError()
                     json.dumps(body, allow_nan=False)
@@ -197,30 +199,25 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             elif operation == "snapshot":
                 work = asyncio.create_task(asyncio.to_thread(binding.source.read, scope, body["evaluatedAt"], guard))
                 result = await asyncio.shield(work)
-            elif forum_update:
-                loop = asyncio.get_running_loop()
-
-                def authorize_commit(update):
-                    # Bound the synchronous transaction even if the event loop or
-                    # resolver is busy. Cancellation stops the asynchronous I/O.
-                    future = asyncio.run_coroutine_threadsafe(binding.forum_commit(update), loop)
-                    try:
-                        future.result(timeout=REQUEST_SECONDS)
-                    except TimeoutError:
-                        future.cancel()
-                        raise HistoryConflict("Plane decision unavailable") from None
-
-                work = asyncio.create_task(asyncio.to_thread(binding.source.append_forum_update,
-                    scope, body["evaluatedAt"], body["fence"], body["rows"], body["update"],
-                    authorize_commit=authorize_commit, cancel=guard))
-                result = {"ok": await asyncio.shield(work)}
+            elif publication:
+                authorize = binding.delegation_source.authorize_publication
+                work = asyncio.create_task(asyncio.to_thread(authorize, scope, body, guard))
+                await asyncio.shield(work)
+                # Plane reads this journal. Release its source lock before the call.
+                await binding.forum_publication(body)
+                work = asyncio.create_task(asyncio.to_thread(authorize, scope, body, guard))
+                await asyncio.shield(work)
+                result = {"version": 1, "digest": body["digest"]}
             else:
                 work = asyncio.create_task(asyncio.to_thread(binding.source.append, scope, body["evaluatedAt"], body["fence"], body["rows"], guard))
                 result = {"ok": await asyncio.shield(work)}
             return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
     except HistoryConflict as exc: raise HTTPException(409, "Statement source changed") from exc
     except AdmissionRejected as exc: raise HTTPException(403, "Statement source rejected") from exc
+    except PlanePublicationUnavailable as exc: raise HTTPException(503, "Plane publication unavailable") from exc
     except StoreRejected as exc:
+        if publication:
+            raise HTTPException(503, "Forum publication authority unavailable") from exc
         if test_fixture:
             raise HTTPException(503, "TEST signup source unavailable") from exc
         if not floor_operation:
