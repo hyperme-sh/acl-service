@@ -283,6 +283,10 @@ owner's signature and the signed nonce must name that forum. Read and write
 still require the corresponding delegation scopes. Startup validates the
 existing statement scope and creates no new store or grant.
 
+An owner-chain binding with `delegationAudience` can also enable the
+[managed Squad publication decision](docs/statement-source.md#managed-squad-artifact-publication).
+Set `planePublicationOrigin` on the same tenant and service-subject binding.
+
 Tenant authorization for the Hypermesh control plane. This service stores
 per-tenant [Casbin](https://casbin.org/) policies and evaluates them over HTTP,
 and it keeps the SociACL witness, share, recovery, and keyring state those

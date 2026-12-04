@@ -110,6 +110,31 @@ def test_postgres_binding_uses_its_protected_source_for_owner_chain_floors(confi
     assert binding.owner_chain_floors.store is store
 
 
+def test_plane_publication_reuses_the_owner_chain_binding(configured, monkeypatch):
+    config, _, _, _ = configured
+    config.write_text(json.dumps({'version': 1, 'bindings': [
+        dict(tenant=TENANT, subject='s3rch', scope='forum', postgresFile=str(config.parent / 'postgres.json'),
+             rotationMode='owner-chain', delegationAudience='https://test.s3r.ch',
+             planePublicationOrigin='https://plane.example.test'),
+    ]}))
+    journal, decide = object(), object()
+    monkeypatch.setattr('acl_service.infrastructure.statement_bindings._load_verifiers', lambda *_: None)
+    monkeypatch.setitem(sys.modules, 'delegation_source',
+                        SimpleNamespace(DelegationSource=lambda *_args, **_kwargs: journal))
+    calls = []
+
+    def publication(origin, tenant):
+        calls.append((origin, tenant))
+        return decide
+
+    monkeypatch.setattr('acl_service.infrastructure.forum_commit.plane_forum_publication', publication)
+    source = SimpleNamespace(tenant=TENANT, production_ready=True, store=object(), check_scope=lambda *_a, **_k: None)
+    bindings = load_statement_bindings({CONFIG_NAME: str(config)}, source_factory=lambda _: source)
+    binding = bindings[(UUID(TENANT), 's3rch', 'forum')]
+    assert binding.source is source and binding.delegation_source is journal
+    assert binding.forum_publication is decide and calls == [('https://plane.example.test', UUID(TENANT))]
+
+
 def test_signup_binding_signs_only_with_its_pinned_test_witness(configured, monkeypatch):
     config, _, _, _ = configured
     pem_path = config.parent / 'test-witness.pem'

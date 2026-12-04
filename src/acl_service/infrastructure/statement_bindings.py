@@ -22,7 +22,7 @@ class BindingSettings:
     scope: str
     history: Path | None
     freshness: Path | None
-    forum_commit: tuple[str, str, Path] | None = None
+    plane_publication_origin: str | None = None
     postgres_file: Path | None = None
     initialize_empty_floor: bool = False
     rotation_mode: str = 'witnessed'
@@ -59,7 +59,9 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         required = {'tenant', 'subject', 'scope'}
         if not isinstance(row, dict):
             raise ValueError('invalid binding')
-        storage = set(row) - required - {'forumCommit', 'initializeEmptyFloor', 'rotationMode', 'delegationAudience', 'testSignup'}
+        storage = set(row) - required - {
+            'planePublicationOrigin', 'initializeEmptyFloor', 'rotationMode', 'delegationAudience', 'testSignup',
+        }
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
         if not isinstance(row['tenant'], str):
@@ -110,15 +112,13 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
                 raise ValueError('store has conflicting tenant or checkpoint')
             stores[path] = pair
         keys.add(key)
-        commit = None
-        if 'forumCommit' in row:
-            data = row['forumCommit']
-            if (not isinstance(data, dict) or set(data) != {'origin', 'forumId', 'credentialFile'}
-                    or not isinstance(data['origin'], str) or not 1 <= len(data['origin']) <= 256
-                    or not isinstance(data['forumId'], str) or not re.fullmatch(r'[!-~]{1,256}', data['forumId'])):
-                raise ValueError('invalid forum commit binding')
-            commit = (data['origin'], data['forumId'], _path(data['credentialFile']))
-        result.append(BindingSettings(tenant, subject, scope, history, freshness, commit, postgres_file,
+        publication_origin = None
+        if 'planePublicationOrigin' in row:
+            if audience is None:
+                raise ValueError('Plane publication requires a forum delegation journal')
+            from acl_service.infrastructure.forum_commit import plane_publication_origin
+            publication_origin = plane_publication_origin(row['planePublicationOrigin'])
+        result.append(BindingSettings(tenant, subject, scope, history, freshness, publication_origin, postgres_file,
                                       initialize_empty, rotation_mode, audience, test_signup))
     return tuple(result)
 
@@ -248,7 +248,7 @@ def load_statement_bindings(environ=None, *, source_factory=None):
             if binding.postgres_file is None:
                 _provisioned(binding)
         from acl_service.interfaces.api.statement_routes import StatementBinding
-        from acl_service.infrastructure.forum_commit import plane_forum_commit
+        from acl_service.infrastructure.forum_commit import plane_forum_publication
         from acl_service.infrastructure.forum_owner_chain_floor import PostgresForumOwnerChainFloors
         result = {}
         for binding in settings:
@@ -259,21 +259,17 @@ def load_statement_bindings(environ=None, *, source_factory=None):
             if not source.production_ready or source.tenant != str(binding.tenant):
                 raise ValueError('protected source required')
             if binding.postgres_file is not None:
-                forum = binding.forum_commit[1] if binding.forum_commit is not None else None
-                source.check_scope(binding.scope, forum=forum, rotation_mode=binding.rotation_mode)
-            forum_commit = None
-            if binding.forum_commit is not None:
-                origin, forum, path = binding.forum_commit
-                with _private_file(path) as stream:
-                    secret = stream.read(128).decode('ascii').strip()
-                forum_commit = plane_forum_commit(origin, binding.tenant, forum, secret)
+                source.check_scope(binding.scope, forum=None, rotation_mode=binding.rotation_mode)
+            publication = None
+            if binding.plane_publication_origin is not None:
+                publication = plane_forum_publication(binding.plane_publication_origin, binding.tenant)
             delegation_source = None
             if binding.delegation_audience is not None:
                 _load_verifiers('delegation_source')
                 delegation_source = sys.modules['delegation_source'].DelegationSource(
                     source.store, str(binding.tenant), audience=binding.delegation_audience)
             result[(binding.tenant, binding.subject, binding.scope)] = StatementBinding(
-                binding.scope, source, forum_commit=forum_commit, delegation_source=delegation_source,
+                binding.scope, source, forum_publication=publication, delegation_source=delegation_source,
                 test_signup=_test_signup_witness(*binding.test_signup) if binding.test_signup else None,
                 owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
                 if binding.postgres_file is not None else None)

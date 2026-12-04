@@ -77,19 +77,26 @@ export function statementGraph(accounts, contextFor, now, graph) {
       row.record, chain, ownerContext));
   };
   for (const row of proposed) verifyStatement(row);
-  const latest = (kind, object, accessor) => {
-    const eligible = held.filter(row => row.kind === kind && row.record.object === object && row.record.accessor === accessor);
+  const latest = (kind, object, accessor, owner) => {
+    const eligible = held.filter(row => row.kind === kind && row.record.object === object &&
+      row.record.accessor === accessor && (owner === undefined || row.record.owner === owner));
     eligible.sort((a,b) => b.record.hamState-a.record.hamState || a.record.stated-b.record.stated || Buffer.compare(a.bytes,b.bytes));
     return eligible[0];
   };
   const forumOwner = take(objectPrincipal(graph.forum));
   if (!accounts.has(forumOwner)) throw Error('unknown-forum-owner');
-  const allowed = (kind, principal) => {
+  const allowed = (kind, principal, owner) => {
     if (principal === forumOwner) return true;
-    const row = latest(kind, graph.forum, principal);
+    const row = latest(kind, graph.forum, principal, owner);
     if (!row || row.record.stated !== 1 || row.record.from > now || row.record.until <= now) return false;
     verifyStatement(row); return true;
   };
+  if (graph.publicationPrincipal !== undefined) {
+    requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
+    if (!allowed('see', graph.publicationPrincipal, forumOwner) ||
+        !allowed('post', graph.publicationPrincipal, forumOwner))
+      throw Error('publication-forum-access-refused');
+  }
   if (graph.statementOnly && proposed.some(row => row.record.object.startsWith('room_'))) {
     requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
     const child = proposed.find(row => row.record.object.startsWith('room_'));

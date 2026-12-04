@@ -9,6 +9,72 @@ from fastapi import FastAPI
 from acl_service.interfaces.api.statement_routes import NATIVE_VAULT_READ, NATIVE_VAULT_SCOPE, router, StatementBinding
 from acl_service.interfaces.api.delegation_routes import router as delegation_router
 from acl_service.deps import get_current_user, require_matched_tenant
+from acl_service.domain.history_store import AdmissionRejected
+from test_forum_commit import publication
+
+
+@pytest.mark.asyncio
+async def test_publication_checks_current_authority_before_and_after_plane():
+    tenant = uuid4()
+    actor = SimpleNamespace(sub='s3rch', scopes=['acl:statements:write'])
+    calls = []
+    revoke_on_decision = False
+    refused = False
+    proof = publication()
+
+    def authorize(scope, body, guard):
+        guard()
+        assert scope == 'forum' and body == proof
+        calls.append('authority')
+        if refused:
+            raise AdmissionRejected('Delegation revoked')
+
+    async def plane(body):
+        nonlocal refused
+        assert body == proof
+        calls.append('plane')
+        refused = revoke_on_decision
+
+    source = SimpleNamespace(tenant=str(tenant), production_ready=True)
+    delegation = SimpleNamespace(authorize_publication=authorize)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.statement_bindings = {
+        (tenant, actor.sub, 'forum'): StatementBinding('forum', source, forum_publication=plane,
+                                                       delegation_source=delegation),
+        (tenant, actor.sub, 'disabled'): StatementBinding('disabled', source),
+    }
+    app.state.statement_slots = asyncio.Semaphore(1)
+    app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[require_matched_tenant] = lambda: tenant
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://owner') as client:
+        route = '/acl/sociacl/statements/forum/forum-publication'
+        actor.sub = 'other-service'
+        assert (await client.post(route, json=proof)).status_code == 403
+        actor.sub = 's3rch'
+        actor.scopes = ['acl:statements:read']
+        assert (await client.post(route, json=proof)).status_code == 403
+        actor.scopes = ['acl:statements:write']
+        assert (await client.post(route.replace('/forum/', '/disabled/'), json=proof)).status_code == 503
+        assert (await client.post(route, json={**proof, 'tenant_id': str(uuid4())})).status_code == 400
+        assert (await client.post(route, json={**proof, 'digest': 'not-a-sha256'})).status_code == 400
+        assert (await client.post(route, json={**proof, 'digest': 'a' * 2048})).status_code == 413
+        assert not calls
+
+        accepted = await client.post(route, json=proof)
+        assert accepted.status_code == 200
+        assert accepted.json() == {'version': 1, 'digest': proof['digest']}
+        assert accepted.headers['cache-control'] == 'private, no-store'
+        assert calls == ['authority', 'plane', 'authority']
+
+        calls.clear()
+        revoke_on_decision = True
+        assert (await client.post(route, json=proof)).status_code == 403
+        assert calls == ['authority', 'plane', 'authority']
+        calls.clear()
+        assert (await client.post(route, json=proof)).status_code == 403
+        assert calls == ['authority']
 
 @pytest.mark.asyncio
 async def test_vault_permission_reads_only_the_bound_vault_snapshot():
