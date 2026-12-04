@@ -9,42 +9,61 @@ from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.infrastructure import forum_commit
 
 
+def publication():
+    return dict(version=1, forum_id="forum-owner", principal="a" * 43 + "." + "b" * 43,
+                bot_id=str(uuid4()), assignment_id=str(uuid4()), session_id=str(uuid4()),
+                task_id=str(uuid4()), delivery_id=str(uuid4()), delegation_id="a" * 64,
+                artifact_kind="preview", digest="b" * 64, signature="c" * 86)
+
+
 @pytest.mark.asyncio
-async def test_plane_decision_uses_bound_origin_digest_and_no_redirect():
-    tenant, bot = uuid4(), str(uuid4())
-    key = "hm_fcm_" + "a" * 64
-    update = dict(tenant=str(tenant), forumId="forum-owner", principal="owner", botId=bot,
-                  assignmentId=bot, sessionId=bot, taskId=bot, deliveryId=bot,
-                  sequence=1, status="completed", signature="SEA-fixture")
+async def test_plane_decision_uses_fixed_origin_and_exact_signed_fields():
+    tenant, body = uuid4(), publication()
     calls = 0
 
     def handler(request):
         nonlocal calls
         calls += 1
-        assert str(request.url) == f"https://plane.example.test/api/v1/hypermesh/bots/{bot}/forum/authorize-update"
-        assert request.headers["authorization"] == "Bearer " + key
+        assert str(request.url) == (
+            f"https://plane.example.test/api/v1/hypermesh/bots/{body['bot_id']}/forum/publications"
+        )
+        assert "authorization" not in request.headers
         assert request.headers["x-tenant-id"] == str(tenant)
-        body = json.loads(request.content)
-        assert body["status"] == "completed" and "signature" not in body
+        assert json.loads(request.content) == {key: value for key, value in body.items() if key != "bot_id"}
         if calls == 1:
             return httpx.Response(302, headers={"Location": "https://other.example.test"})
         return httpx.Response(200, json={"version": 1, "digest": body["digest"]})
 
-    decide = forum_commit.plane_forum_commit("https://plane.example.test", tenant, "forum-owner", key,
-                                             transport=httpx.MockTransport(handler))
-    with pytest.raises(HistoryConflict):
-        await decide(update)
+    decide = forum_commit.plane_forum_publication("https://plane.example.test", tenant,
+                                                  transport=httpx.MockTransport(handler))
+    with pytest.raises(forum_commit.PlanePublicationUnavailable):
+        await decide(body)
     assert calls == 1
-    await decide(update)
-    with pytest.raises(AdmissionRejected):
-        await decide({**update, "forumId": "elsewhere"})
+    await decide(body)
+    with pytest.raises(ValueError):
+        await decide({**body, "bot_id": "elsewhere"})
     assert calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "response", "error"), [
+    (403, {}, AdmissionRejected),
+    (409, {}, HistoryConflict),
+    (503, {}, forum_commit.PlanePublicationUnavailable),
+    (200, {"version": 1, "digest": "d" * 64}, forum_commit.PlanePublicationUnavailable),
+    (200, {"version": True, "digest": "b" * 64}, forum_commit.PlanePublicationUnavailable),
+    (200, {"version": 1, "digest": "b" * 64, "other": "x" * 1024}, forum_commit.PlanePublicationUnavailable),
+])
+async def test_plane_refusal_and_invalid_reply_fail_closed(status, response, error):
+    decide = forum_commit.plane_forum_publication("https://plane.example.test", uuid4(),
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, json=response)))
+    with pytest.raises(error):
+        await decide(publication())
 
 
 @pytest.mark.asyncio
 async def test_slow_body_is_cancelled_by_total_deadline(monkeypatch):
     monkeypatch.setattr(forum_commit, "REQUEST_SECONDS", 0.05)
-    tenant, bot = uuid4(), str(uuid4())
     closed = asyncio.Event()
 
     class SlowBody(httpx.AsyncByteStream):
@@ -56,10 +75,8 @@ async def test_slow_body_is_cancelled_by_total_deadline(monkeypatch):
         async def aclose(self):
             closed.set()
 
-    decide = forum_commit.plane_forum_commit("https://plane.example.test", tenant, "forum-owner",
-        "hm_fcm_" + "a" * 64, transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=SlowBody())))
-    with pytest.raises(HistoryConflict):
-        await decide(dict(tenant=str(tenant), forumId="forum-owner", principal="owner", botId=bot,
-                          assignmentId=bot, sessionId=bot, taskId=bot, deliveryId=bot,
-                          sequence=1, status="completed"))
+    decide = forum_commit.plane_forum_publication("https://plane.example.test", uuid4(),
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=SlowBody())))
+    with pytest.raises(forum_commit.PlanePublicationUnavailable):
+        await decide(publication())
     assert closed.is_set()

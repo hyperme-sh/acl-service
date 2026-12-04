@@ -101,6 +101,37 @@ class GraphContracts(unittest.TestCase):
         with self.assertRaises(AdmissionRejected):
             self.source.append('empty', at, held['fence'], self.rows['roomRows'])
 
+    def test_owner_chain_initialization_with_real_signatures_across_clock_boundary(self):
+        fixture = json.loads(subprocess.check_output(['node', 'owner-statement-fixture.mjs']))
+        at = self.f['now']
+        self.store.provisioned_statements = True
+        trust = {key: self.f[key] for key in ('jwks', 'policy', 'pinnedIss')}
+        args = ('owner-chain-initial', fixture['forum'], trust, at + 60, fixture['rows'])
+        self.source.clock = lambda: at
+        verify = self.source.verifier
+
+        def crossing_clock_boundary(*args):
+            result = verify(*args)
+            self.source.clock = lambda: at + 2
+            return result
+
+        self.source.verifier = crossing_clock_boundary
+        self.source.initialize_owner_chain(*args, exclusive_grant=lambda *_: True, create=True)
+        with patch.object(self.source, 'verifier', side_effect=AssertionError):
+            self.source.initialize_owner_chain(*args, exclusive_grant=lambda *_: True, create=False)
+        with self.store._transaction(write=False) as db:
+            stored, doc = self.source._load(db, args[0], at + 2)
+        self.assertEqual(stored[0], 0)
+        self.assertEqual(doc['rows'], fixture['rows'])
+
+        expired_args = ('expired-owner-chain', fixture['forum'], trust, at + 1, fixture['rows'])
+        self.source.clock = lambda: at
+        with self.assertRaisesRegex(HistoryConflict, 'initialization expired'):
+            self.source.initialize_owner_chain(*expired_args, exclusive_grant=lambda *_: True, create=True)
+        with self.store._transaction(write=False) as db:
+            with self.assertRaisesRegex(AdmissionRejected, 'not provisioned'):
+                self.source._load(db, expired_args[0], at)
+
     def test_disposable_signup_is_scoped_and_can_resume_retirement(self):
         scope, at = 'disposable', self.f['now']
         fixture = {'id': 'a' * 64, 'until': at + 300}

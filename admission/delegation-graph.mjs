@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {resolveOwnerChain, verifyOwnerObjectRecord} from 'sociacl-ids/owner-chain';
-import {ownerRotations} from './statement-graph.mjs';
+import {ownerRotations, statementGraph} from './statement-graph.mjs';
 import {requireCurrentParentOwner} from './app-object-policy.mjs';
-import {objectPrincipal, parseAgentDelegation, parseAgentRevocation, resolveStoreAccount,
+import {lengthPrefixed, objectPrincipal, parseAgentDelegation, parseAgentRevocation, resolveStoreAccount,
   verifySignedAt, historyState, verifyKeySignature} from 'sociacl-ids';
 
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
@@ -143,5 +143,21 @@ export function delegationGraph(accounts, contextFor, now, graph) {
   }
   const snapshot = {completeThrough: now, audience: graph.audience, history, rows};
   if (rows.length > 1024 || Buffer.byteLength(JSON.stringify(snapshot)) > 4*1024*1024) throw Error('graph-capacity');
+  if (graph.publication !== undefined) {
+    const {tenant_id, bot_id, forum_id, task_id, assignment_id, session_id, delivery_id,
+      delegation_id, principal, artifact_kind, digest, signature} = graph.publication;
+    const delegation = delegations.get(delegation_id);
+    const prefix = forumNonce(forum_id);
+    if (!rotations || !delegation || cancelled.has(delegation_id) || delegation.expiresAt <= now ||
+        delegation.agent !== principal || !delegation.scopes.includes('forum:read') ||
+        !delegation.nonce.startsWith(prefix) || currentForumOwners.get(prefix) !== delegation.principal ||
+        resolved.get(principal)?.ownerHead?.currentKey !== principal) throw Error('publication-delegation-refused');
+    const bytes = take(lengthPrefixed(['squad-plane-artifact-publication-v1', tenant_id, bot_id,
+      forum_id, task_id, assignment_id, session_id, delivery_id, delegation_id, principal, artifact_kind, digest]));
+    take(verifyKeySignature(principal, signature, bytes));
+    statementGraph(accounts, contextFor, now, {forum: forum_id, rows: graph.statements, candidates: [],
+      statementOnly: true, rotationMode: 'owner-chain', publicationPrincipal: principal});
+    return {publicationAuthorized: true};
+  }
   return {snapshot, heads};
 }

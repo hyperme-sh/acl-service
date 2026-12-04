@@ -56,7 +56,7 @@ class BindingSettingsTests(unittest.TestCase):
         modules = {
             'acl_service.interfaces.api.statement_routes': SimpleNamespace(
                 StatementBinding=lambda _scope, value, **kwargs: SimpleNamespace(source=value)),
-            'acl_service.infrastructure.forum_commit': SimpleNamespace(plane_forum_commit=Mock()),
+            'acl_service.infrastructure.forum_commit': SimpleNamespace(plane_forum_publication=Mock()),
         }
         with patch.dict(sys.modules, modules), patch('acl_service.infrastructure.statement_bindings._private_file',
                                                      side_effect=lambda path: io.BytesIO(encode([postgres]))):
@@ -79,6 +79,20 @@ class BindingSettingsTests(unittest.TestCase):
                         {'delegationAudience': 'https://test.s3r.ch/path'}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 parse_settings(encode([postgres | changes]))
+
+    def test_plane_publication_uses_the_existing_tenant_journal_and_a_fixed_origin(self):
+        binding = dict(tenant=TENANT, subject='s3rch-service', scope='forum',
+                       postgresFile='/private/forum-postgres.json', rotationMode='owner-chain',
+                       planePublicationOrigin='https://plane.example.test')
+        with self.assertRaises(ValueError):
+            parse_settings(encode([binding]))
+        binding['delegationAudience'] = 'https://test.s3r.ch'
+        [settings] = parse_settings(encode([binding]))
+        self.assertEqual(settings.plane_publication_origin, 'https://plane.example.test')
+        for origin in ('http://plane.example.test', 'https://plane.example.test/path',
+                       'https://plane.example.test@wrong.example', 'https://plane.example.test:0'):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                parse_settings(encode([binding | {'planePublicationOrigin': origin}]))
 
     def test_test_signup_requires_a_single_explicit_test_witness_and_scope(self):
         row = dict(tenant=TENANT, subject='s3rch-service', scope='forum',
