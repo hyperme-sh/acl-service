@@ -47,6 +47,7 @@ class DeviceTransferSource:
             account = accounts.get(principal)
             if account is None:
                 raise AdmissionRejected('transfer principal refused')
+            trust = policy['trust']
             signup_checkpoint = None
             signup_scope = policy.get('testSignupScope') if wallet_proof is not None else None
             if signup_scope is not None:
@@ -58,9 +59,10 @@ class DeviceTransferSource:
                         or run_owner is None or signup_run is None or signup_run['owner'] != run_owner
                         or principal not in signup_run['principals'] or has_owner_rotation(doc, {principal}) or account.entries):
                     raise AdmissionRejected('transfer signup binding refused')
+                trust = doc['policy']
                 device_transfer['testSignupBinding'] = True
             runner = HistoryAdmission(self.store, grant_for=lambda _: None,
-                trust_at=lambda _: policy['trust'], clock=self.clock)
+                trust_at=lambda _: trust, clock=self.clock)
             state = json.loads(runner._run_verifier(principal, at, deviceTransfer=device_transfer,
                 genesis=_record(account.genesis), entries=[_record(row) for row in account.entries],
                 peers=_peer_inputs(principal, accounts)))
@@ -83,7 +85,7 @@ class DeviceTransferSource:
                 if not at * 1000 < binding['expiresAt'] <= (at + 300) * 1000:
                     raise AdmissionRejected('transfer expired')
             result = dict(state, scope=scope, binding=binding, at=at,
-                checkpoint={'revision': revision, 'validUntil': valid_until}, trust=policy['trust'])
+                checkpoint={'revision': revision, 'validUntil': valid_until}, trust=trust)
             if len(encoded(result)) > 4 * 1024 * 1024:
                 raise AdmissionRejected('transfer capacity')
         guard()
