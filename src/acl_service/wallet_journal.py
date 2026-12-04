@@ -87,12 +87,14 @@ class WalletJournalMiddleware:
     def __init__(self, app, *, key, scope):
         self.app, self.key, self.scope = app, key, scope
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
-            return await self.app(scope, receive, send)
+            await self.app(scope, receive, send)
+            return
         proofs = [value for name, value in scope.get("headers", ()) if name == b"x-infra-wallet-run"]
         if not proofs:
-            return await self.app(scope, receive, send)
+            await self.app(scope, receive, send)
+            return
         try:
             if len(proofs) != 1 or self.scope is None:
                 raise ValueError("Journal proof refused")

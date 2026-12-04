@@ -27,8 +27,11 @@ class Source(Protocol):
     production_ready: bool
     def read(self, scope, at, cancel): ...
     def append(self, scope, at, fence, rows, cancel): ...
-    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None): ...
-    def test_signup_actor(self, scope, principal, run_owner, cancel): ...
+    def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None) -> bool:
+        """Enroll a wallet-backed actor in the selected TEST scope."""
+
+    def test_signup_actor(self, scope, principal, run_owner, cancel) -> bool:
+        """Check the principal against the current TEST run authority."""
 
     def retire_squad_fixture(self, scope, body, cancel):
         """Retire the disposable fixture and retain its outstanding cleanup targets."""
