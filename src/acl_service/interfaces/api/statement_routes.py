@@ -39,7 +39,8 @@ class Source(Protocol):
     def control_squad_fixture(self, scope, body, cancel):
         """Reserve a fixture or return the fixture that still requires cleanup."""
 
-    def authorize_publication(self, scope, publication, cancel): ...
+    def authorize_publication(self, scope, publication, cancel):
+        """Check a signed publication against the protected delegation journal."""
 
 @dataclass(frozen=True)
 class StatementBinding:
