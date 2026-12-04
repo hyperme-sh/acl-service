@@ -25,11 +25,13 @@ async def test_contract_wallet_can_use_only_the_configured_chain(monkeypatch):
     monkeypatch.setenv('SOCIACL_DEVICE_WALLET_RPC_8453', 'https://unused.invalid')
     monkeypatch.delenv('SOCIACL_DEVICE_WALLET_RPC_84532', raising=False)
     with pytest.raises(AdmissionRejected, match='verification unavailable'):
-        await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 100)
+        await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 100, contract_chain_id=84532)
     verify.assert_not_called()
 
+    with pytest.raises(AdmissionRejected, match='chain refused'):
+        await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 100, contract_chain_id=8453)
     monkeypatch.setenv('SOCIACL_DEVICE_WALLET_RPC_84532', 'https://fixture.invalid')
-    await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 100)
+    await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 100, contract_chain_id=84532)
     verify.assert_awaited_once()
     assert verify.call_args.kwargs['chain_id'] == 84532
     assert 'Chain ID: 84532' in verify.call_args.kwargs['message']
@@ -37,4 +39,4 @@ async def test_contract_wallet_can_use_only_the_configured_chain(monkeypatch):
     assert verify.call_args.kwargs['signature'] == bytes.fromhex('11' * 68)
 
     with pytest.raises(AdmissionRejected, match='proof expired'):
-        await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 115)
+        await device_wallet_rpc.verify_chain_wallet(SCOPE, 'principal', proof, lambda: 115, contract_chain_id=84532)

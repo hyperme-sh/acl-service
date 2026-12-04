@@ -45,7 +45,8 @@ class DeviceTransferSource:
                 raise AdmissionRejected('transfer session refused')
             chain_verified = 'chainId' in challenge
             if chain_verified:
-                asyncio.run(verify_chain_wallet(scope, principal, wallet_proof, self.clock))
+                asyncio.run(verify_chain_wallet(scope, principal, wallet_proof, self.clock,
+                                                contract_chain_id=policy.get('walletChainId')))
                 at = int(self.clock())
                 guard()
             device_transfer = dict(scope=scope, challenge=challenge, signature=wallet_proof['signature'],

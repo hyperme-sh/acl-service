@@ -27,8 +27,8 @@ def policy_reader(path, *, wallet=False, statements=False):
         if len(raw) > 65536: raise AdmissionRejected('transfer policy capacity')
         p = json.loads(raw, object_pairs_hook=_unique)
         fields = {'version','from','until','trust','scopes','activePrincipals'}
-        if wallet and isinstance(p, dict) and 'testSignupScope' in p:
-            fields.add('testSignupScope')
+        if wallet and isinstance(p, dict):
+            fields.update(key for key in ('testSignupScope', 'walletChainId') if key in p)
         if (type(p) is not dict or set(p) != fields
                 or type(p['version']) is not int or p['version'] != (2 if wallet else 1)
                 or type(p['from']) is not int or type(p['until']) is not int
@@ -37,6 +37,8 @@ def policy_reader(path, *, wallet=False, statements=False):
                 or type(p['scopes']) is not list or not 1 <= len(p['scopes']) <= 32
                 or type(p['activePrincipals']) is not list or len(p['activePrincipals']) > 64):
             raise AdmissionRejected('transfer policy refused')
+        if 'walletChainId' in p and (type(p['walletChainId']) is not int or p['walletChainId'] not in (8453, 84532)):
+            raise AdmissionRejected('wallet contract chain refused')
         for scope in p['scopes']: scope_value(scope)
         if 'testSignupScope' in p:
             if (not statements or type(p['testSignupScope']) is not str or not re.fullmatch('[A-Za-z0-9_-]{1,128}', p['testSignupScope'])

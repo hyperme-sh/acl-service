@@ -31,7 +31,7 @@ def wallet_message(scope, principal, challenge):
     ))
 
 
-async def verify_chain_wallet(scope, principal, proof, clock):
+async def verify_chain_wallet(scope, principal, proof, clock, *, contract_chain_id):
     challenge = proof['challenge']
     now = int(clock())
     if not 0 <= challenge['issuedAt'] <= now < challenge['expiresAt'] <= challenge['issuedAt'] + 300:
@@ -44,6 +44,8 @@ async def verify_chain_wallet(scope, principal, proof, clock):
     if BaseWalletVerifier._ecdsa_matches(encode_defunct(text=message), signature, address):
         return
     chain_id = challenge['chainId']
+    if chain_id != contract_chain_id:
+        raise AdmissionRejected('contract wallet chain refused')
     rpc_url = os.environ.get(f'SOCIACL_DEVICE_WALLET_RPC_{chain_id}', '')
     url = urlsplit(rpc_url)
     if url.scheme != 'https' or not url.hostname or url.username or url.password or url.fragment:
