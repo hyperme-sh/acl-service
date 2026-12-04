@@ -233,6 +233,69 @@ class StatementSource:
             self._observe_permanent_floors(db, doc, result["heads"])
             return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
 
+    def initialize_owner_chain(self, scope, forum, policy, policy_until, rows, *, exclusive_grant, create):
+        """Seed the initial owner-chain records under the operator's source lock."""
+        if (not self.store.require_authority_checkpoint or not getattr(self.store, "provisioned_statements", False)
+                or not isinstance(scope, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", scope) is None
+                or not isinstance(rows, list) or len(rows) != 2 or len(encoded(rows)) > 65536):
+            raise AdmissionRejected("invalid owner-chain initialization")
+        rotation, ownership = rows = json.loads(encoded(rows))
+        if (not all(isinstance(row, dict) and set(row) == {"kind", "record", "soul"}
+                    and isinstance(row["record"], dict) for row in rows)
+                or rotation["kind"] != "owner-rotate" or rotation["record"].get("seq") != 1
+                or ownership["kind"] != "object" or ownership["soul"] != forum
+                or ownership["record"].get("owner") != rotation["record"].get("principal")):
+            raise AdmissionRejected("initial owner rotation and forum required")
+        at = int(self.clock())
+        deadline = time.monotonic() + 10
+        deadline_at = policy_until
+        if type(deadline_at) is not int:
+            raise AdmissionRejected("invalid policy")
+
+        def guard():
+            if not exclusive_grant(scope, forum):
+                raise AdmissionRejected("no exclusive graph grant")
+            if not at <= int(self.clock()) < deadline_at or time.monotonic() >= deadline:
+                raise HistoryConflict("owner-chain initialization expired")
+
+        guard()
+        with self.store._transaction(write=True, before_commit=guard) as db:
+            present = db.execute("SELECT 1 FROM statement_scopes WHERE scope=?", (scope,)).fetchone()
+            if present:
+                held, doc = self._load(db, scope, at)
+                deadline_at = doc["policyUntil"]
+                if doc["forum"] != forum or doc.get("rotationMode") != "owner-chain":
+                    raise AdmissionRejected("owner-chain source differs")
+                if doc["rows"]:
+                    if any(row not in doc["rows"] for row in rows):
+                        raise AdmissionRejected("initial owner-chain records differ")
+                    return
+            else:
+                doc = {"forum": forum, "rows": [], "policy": json.loads(encoded(policy)),
+                       "policyUntil": policy_until, "rotationMode": "owner-chain"}
+            if not create:
+                raise AdmissionRejected("initial owner-chain records required")
+            accounts = self._accounts(db)
+            account = accounts.get(rotation["record"].get("principal"))
+            if len(accounts) != 1 or account is None or account.entries:
+                raise AdmissionRejected("initial owner history required")
+            # The only inputs are the enrolled genesis and two signed initial
+            # records. This path evaluates no grants or other timed permissions.
+            result = self.verifier(accounts, doc, at, rows, False)
+            if result.get("retainedRows") != rows:
+                raise AdmissionRejected("initial owner-chain verification differs")
+            doc["rows"] = rows
+            if present:
+                self._save_scope(db, scope, held, doc)
+            else:
+                row = (0, secrets.token_bytes(32), encoded(doc))
+                if len(row[2]) > MAX_BYTES:
+                    raise AdmissionRejected("statement source capacity")
+                db.execute("INSERT INTO statement_scopes VALUES(?,?,?,?)", (scope, *row))
+                if db.execute("SELECT 1 FROM freshness.statement_checkpoints WHERE scope=?", (scope,)).fetchone():
+                    raise AdmissionRejected("scope checkpoint already exists")
+                self._checkpoint(db, scope, row, write=True)
+
     def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None):
         """Admit a new locally generated SEA key for the TEST wallet broker."""
         required = {"wallet", "principal", "genesis", "nonce", "expiresAt", "signature"}

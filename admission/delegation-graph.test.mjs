@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createECDH, createHash} from 'node:crypto';
-import {agentDelegationBytes, agentRevocationBytes, parseAgentDelegation, principalFromSec1, signWithKeyring} from 'sociacl-ids';
-import {signOwnerObjectRecord} from 'sociacl-ids/owner-chain';
+import {agentDelegationBytes, agentRevocationBytes, grantSoul, lengthPrefixed, parseAgentDelegation,
+  postSoul, principalFromSec1, signWithKeyring} from 'sociacl-ids';
+import {signOwnerObjectRecord, signOwnerPostGrant, signOwnerSeeGrant} from 'sociacl-ids/owner-chain';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {delegationGraph, retireDelegationRows} from './delegation-graph.mjs';
@@ -58,6 +59,50 @@ test('fixture retirement removes incoming delegations and their cancellations', 
   assert.notEqual(ordinary.record.agent, fixtureAgent);
   assert.deepEqual(retireDelegationRows([...fixture, ordinary], [fixtureAgent]), [ordinary]);
   assert.deepEqual(retireDelegationRows(fixture, [f.genesis]), []);
+});
+
+test('managed publication requires an exact signature and current forum contribution', () => {
+  const {forum} = JSON.parse(execFileSync(process.execPath,
+    [new URL('./owner-statement-fixture.mjs', import.meta.url).pathname]));
+  const owner = f.genesis, agent = f.peerBinding.principal, at = f.now;
+  const ownerSecret = Buffer.alloc(32), agentSecret = Buffer.alloc(32);
+  ownerSecret[31] = 1;
+  agentSecret[31] = 2;
+  const checked = result => { assert.ok(result.ok, result.reason); return result.value; };
+  const enrolled = new Map(accounts);
+  enrolled.set(agent, {...account, principal: agent, genesis: f.peerBinding});
+  const prefix = createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', forum]))
+    .digest('hex').slice(0, 32);
+  const grant = {v: 1, principal: owner, agent, audience: records.audience, scopes: ['forum:read'],
+    nonce: prefix + '0'.repeat(32), issuedAt: at, expiresAt: at + 60};
+  const record = {...grant, sig: checked(signWithKeyring(ownerSecret, agentDelegationBytes(grant), owner))};
+  const delegation = {kind: 'delegation', record}, id = checked(parseAgentDelegation(record)).id;
+  const revoke = {v: 1, principal: owner, issuedAt: at, delegationId: id};
+  const revocation = {kind: 'revocation', record: {...revoke,
+    sig: checked(signWithKeyring(ownerSecret, agentRevocationBytes(revoke), owner))}};
+  const ownership = {kind: 'object', soul: forum,
+    record: checked(signOwnerObjectRecord({object: forum, owner, issuedAt: at}, ownerSecret, owner))};
+  const member = {object: forum, owner, accessor: agent, stated: 1, issuedAt: at, hamState: at,
+    from: at, until: at + 86400};
+  const see = {kind: 'see', soul: grantSoul(owner, forum, agent),
+    record: checked(signOwnerSeeGrant(member, ownerSecret, owner))};
+  const post = {kind: 'post', soul: postSoul(owner, forum, agent),
+    record: checked(signOwnerPostGrant(member, ownerSecret, owner))};
+  const uuid = '01234567-89ab-cdef-0123-456789abcdef';
+  const fields = {tenant_id: uuid, bot_id: uuid, forum_id: forum, task_id: uuid,
+    assignment_id: uuid, session_id: uuid, delivery_id: uuid, delegation_id: id,
+    principal: agent, artifact_kind: 'preview', digest: 'a'.repeat(64)};
+  const transcript = checked(lengthPrefixed(['squad-plane-artifact-publication-v1', ...Object.values(fields)]));
+  const publication = {...fields, signature: checked(signWithKeyring(agentSecret, transcript, agent))};
+  const selected = {...graph([delegation]), forum, statements: [ownership, see, post], publication};
+  assert.deepEqual(run(selected, enrolled), {publicationAuthorized: true});
+  assert.throws(() => run({...selected, rows: [delegation, revocation]}, enrolled), /publication-delegation-refused/);
+  assert.throws(() => run({...selected, statements: [ownership, see]}, enrolled), /publication-forum-access-refused/);
+  for (const patch of [{delegation_id: 'b'.repeat(64)}, {principal: owner}, {forum_id: forum + 'x'}]) {
+    assert.throws(() => run({...selected, publication: {...publication, ...patch}}, enrolled),
+      /publication-delegation-refused/);
+  }
+  assert.throws(() => run({...selected, publication: {...publication, digest: 'b'.repeat(64)}}, enrolled));
 });
 
 test('protected forum journal uses current owner authority and retains cancellations', () => {

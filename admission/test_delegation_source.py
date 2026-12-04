@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from delegation_source import DelegationSource
 from statement_source import StatementSource
@@ -117,6 +118,27 @@ class DelegationContracts(unittest.TestCase):
         with self.assertRaises(AdmissionRejected): self.source.read('other',self.now)
         self.now += 120
         with self.assertRaises(AdmissionRejected): self.read()
+
+
+    def test_publication_uses_the_protected_source_and_checks_its_commit(self):
+        with self.assertRaises(AdmissionRejected):
+            self.source.authorize_publication('agents', {}, lambda: None)
+        self.store.tenant = self.tenant
+        self.store.provisioned_statements = True
+        forum = json.loads(subprocess.check_output(['node', 'owner-statement-fixture.mjs']))
+        graph = StatementSource(self.store, self.tenant, clock=lambda: self.now)
+        graph.provision('forum', forum['forum'], self.trust, self.now+120,
+                        exclusive_grant=lambda *a: True, rotation_mode='owner-chain')
+        journal = DelegationSource(self.store, self.tenant, audience=self.rows['audience'], clock=lambda: self.now)
+        proof = {'forum_id': forum['forum'], 'digest': 'a' * 64}
+        guarded = []
+        with patch.object(HistoryAdmission, '_run_verifier', return_value=b'{"publicationAuthorized":true}') as verify:
+            journal.authorize_publication('forum', proof, lambda: guarded.append(True))
+            self.assertEqual(verify.call_args.kwargs['agentGraph']['publication'], {**proof, 'tenant_id': self.tenant})
+            self.assertEqual(guarded, [True, True])
+            verify.return_value = b'{}'
+            with self.assertRaises(AdmissionRejected):
+                journal.authorize_publication('forum', proof, lambda: None)
 
 
 if __name__ == '__main__': unittest.main()
