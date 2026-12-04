@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 from history_admission import HistoryAdmission, _record, _peer_inputs
-from statement_source import StatementSource, encoded
+from statement_source import StatementSource, encoded, has_owner_rotation
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.infrastructure.device_wallet_rpc import verify_chain_wallet
 from acl_service.infrastructure.authority_checkpoint import authority_digest
@@ -65,7 +65,7 @@ class DeviceTransferSource:
                 signup_run = doc.get('testSignupRun')
                 if (doc.get('rotationMode') != 'owner-chain' or doc.get('testSignups', {}).get(wallet_id) != principal
                         or run_owner is None or signup_run is None or signup_run['owner'] != run_owner
-                        or principal not in signup_run['principals']):
+                        or principal not in signup_run['principals'] or has_owner_rotation(doc, {principal}) or account.entries):
                     raise AdmissionRejected('transfer signup binding refused')
                 device_transfer['testSignupBinding'] = True
             runner = HistoryAdmission(self.store, grant_for=lambda _: None,

@@ -53,6 +53,9 @@ class StatementUnits(unittest.TestCase):
         self.assertFalse(self.source.test_signup_actor("forum", "missing", owner, lambda: None))
         self.assertFalse(self.source.test_signup_actor("forum", "owner", {**owner, "generation": "b" * 64}, lambda: None))
         self.assertFalse(self.source.test_signup_actor("forum", "owner", {**owner, "run": "100-2-s3rch-device-transfer"}, lambda: None))
+        doc['rows'] = [{'kind': 'owner-rotate', 'record': {'principal': 'owner'}}]
+        with self.assertRaisesRegex(AdmissionRejected, 'fresh actor history changed'):
+            self.source.test_signup_actor("forum", "owner", owner, lambda: None)
 
     def test_retire_only_expired_unmodified_run_actors(self):
         previous = {'expiresAt': 100, 'principals': ['fixture']}

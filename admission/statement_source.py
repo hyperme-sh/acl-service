@@ -19,6 +19,11 @@ def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+def has_owner_rotation(document, principals):
+    return any(row['kind'] == 'owner-rotate' and row['record']['principal'] in principals
+               for row in document.get('rows', ()) if isinstance(row, dict) and 'kind' in row)
+
+
 def forum_update(value):
     keys = {"tenant", "forumId", "principal", "botId", "assignmentId", "sessionId",
             "taskId", "deliveryId", "sequence", "statementId", "signature", "status", "attestation"}
@@ -280,6 +285,8 @@ class StatementSource:
         if type(expires) is not int or at < expires:
             raise HistoryConflict("predecessor signup run has not expired")
         principals = candidate["principals"]
+        if has_owner_rotation(doc, principals):
+            raise AdmissionRejected("run actor has an owner-chain rotation")
         signups = doc["testSignups"]
         for principal in principals:
             wallets = [wallet for wallet, owner in signups.items() if owner == principal]
@@ -319,7 +326,7 @@ class StatementSource:
                 return {}, None
             accounts = self._accounts(db)
             selected = {principal: accounts.get(principal) for principal in candidate["principals"]}
-            if any(account is None or account.entries for account in selected.values()):
+            if has_owner_rotation(doc, selected) or any(account is None or account.entries for account in selected.values()):
                 raise AdmissionRejected("fresh actor history changed")
             return selected, doc.get("policy")
 
