@@ -1,12 +1,12 @@
 // Cryptographic verifier contract: CI only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {agentDelegationBytes, agentRevocationBytes, parseAgentDelegation, signWithKeyring} from 'sociacl-ids';
+import {createECDH, createHash} from 'node:crypto';
+import {agentDelegationBytes, agentRevocationBytes, parseAgentDelegation, principalFromSec1, signWithKeyring} from 'sociacl-ids';
 import {signOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {delegationGraph} from './delegation-graph.mjs';
+import {delegationGraph, retireDelegationRows} from './delegation-graph.mjs';
 const f = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
 const records = JSON.parse(execFileSync(process.execPath, [new URL('./delegation-fixture.mjs', import.meta.url).pathname]));
 const account = {principal:f.genesis, genesis:f.binding, rotations:[], links:new Map(), ownRevokes:[], entries:[]};
@@ -46,6 +46,20 @@ test('issuance quota leaves cancellation room', () => {
   assert.equal(run(graph(rows,records.revocations.slice(0,64))).snapshot.rows.length,128);
 });
 
+test('fixture retirement removes incoming delegations and their cancellations', () => {
+  const fixtureAgent = records.delegations[0].record.agent;
+  const fixture = [records.delegations[0], records.revocations[0]];
+  const ordinary = structuredClone(records.delegations[1]);
+  const key = createECDH('prime256v1');
+  ordinary.record.agent = principalFromSec1(key.generateKeys()).value;
+  const signer = Buffer.alloc(32);
+  signer[31] = 1;
+  ordinary.record.sig = signWithKeyring(signer, agentDelegationBytes(ordinary.record), f.genesis).value;
+  assert.notEqual(ordinary.record.agent, fixtureAgent);
+  assert.deepEqual(retireDelegationRows([...fixture, ordinary], [fixtureAgent]), [ordinary]);
+  assert.deepEqual(retireDelegationRows(fixture, [f.genesis]), []);
+});
+
 test('protected forum journal uses current owner authority and retains cancellations', () => {
   const {forum, rows: statements} = JSON.parse(execFileSync(process.execPath,
     [new URL('./owner-statement-fixture.mjs', import.meta.url).pathname]));
@@ -78,6 +92,16 @@ test('protected forum journal uses current owner authority and retains cancellat
   assert.deepEqual(appended.snapshot.history.accounts[0].rotations, [statements[1].record]);
   assert.deepEqual(source(appended.snapshot.rows, [revocation]).snapshot.rows, [delegation, revocation]);
   assert.throws(() => source([], [signed({...body, nonce: '0'.repeat(64)})]), /wrong-forum/);
+  const userForum = forum.slice(0, -1) + (forum.endsWith('f') ? 'a' : 'f');
+  const userOwnership = signOwnerObjectRecord({object: userForum, owner: f.genesis, issuedAt: f.now},
+    successor, nextKey);
+  assert.ok(userOwnership.ok);
+  const userPrefix = createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', userForum]))
+    .digest('hex').slice(0, 32);
+  const userGrant = signed({...body, nonce: userPrefix + '1'.repeat(32)});
+  assert.throws(() => source([], [userGrant]), /wrong-forum/);
+  statements.push({kind: 'object', soul: userForum, record: userOwnership.value});
+  assert.deepEqual(source([], [userGrant]).snapshot.rows, [userGrant]);
   assert.throws(() => source([], [signed({...body, issuedAt: f.now - 2}, genesis, f.genesis)]),
     /retired-owner-key/);
   assert.throws(() => source([], [revocation]), /unknown-delegation/);
