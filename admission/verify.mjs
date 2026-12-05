@@ -3,7 +3,6 @@ import {credentialGraph} from './credential-graph.mjs';
 import {deviceTransferState} from './device-transfer.mjs';
 import {verifyDeviceWalletProof} from './device-wallet-proof.mjs';
 import {contactDocument} from './contact-document.mjs';
-import {groupAuthority,groupObjectAuthority,groupPolicyAuthority,groupConsentAuthority,groupWithdrawalAuthority,groupCohortAuthority,groupMemberStateAuthority} from './group-authority.mjs';
 // Private subprocess protocol. Policy, snapshot, clock and grant come from the adapter.
 import {readFileSync} from 'node:fs';
 import {statementGraph} from './statement-graph.mjs';
@@ -18,7 +17,7 @@ function requireResult(result) {
   return result.value;
 }
 
-function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
+async function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
   if (retireDelegations) return JSON.stringify(retireDelegationRows(retireDelegations.rows, retireDelegations.principals));
   if (testSignup === true) {
     const binding = requireResult(verifyGenesisEpubRequest(genesis, principal, genesis.issuedAt, trust.policy));
@@ -105,13 +104,21 @@ function verify({principal, trust, now, genesis, entries, record, grant, signatu
   if (credentialLookup) return JSON.stringify(credentialGraph(accounts, contextFor, now, credentialLookup));
   if (graph) return JSON.stringify(statementGraph(accounts, contextFor, now, graph));
   if (agentGraph) return JSON.stringify(delegationGraph(accounts, contextFor, now, agentGraph));
-  if (groupMemberStateGraph) return JSON.stringify(groupMemberStateAuthority(accounts, contextFor, now, groupMemberStateGraph));
-  if (groupCohortGraph) return JSON.stringify(groupCohortAuthority(accounts, contextFor, now, groupCohortGraph));
-  if (groupWithdrawalGraph) return JSON.stringify(groupWithdrawalAuthority(accounts, contextFor, now, groupWithdrawalGraph));
-  if (groupConsentGraph) return JSON.stringify(groupConsentAuthority(accounts, contextFor, now, groupConsentGraph));
-  if (groupPolicyGraph) return JSON.stringify(groupPolicyAuthority(accounts, contextFor, now, groupPolicyGraph));
-  if (groupGraph) return JSON.stringify(groupAuthority(accounts, contextFor, now, groupGraph));
-  if (groupObjectGraph) return JSON.stringify(groupObjectAuthority(accounts, contextFor, now, groupObjectGraph));
+  const groupRequest = [
+    ['groupMemberStateAuthority', groupMemberStateGraph],
+    ['groupCohortAuthority', groupCohortGraph],
+    ['groupWithdrawalAuthority', groupWithdrawalGraph],
+    ['groupConsentAuthority', groupConsentGraph],
+    ['groupPolicyAuthority', groupPolicyGraph],
+    ['groupAuthority', groupGraph],
+    ['groupObjectAuthority', groupObjectGraph],
+  ].find(([, request]) => request);
+  if (groupRequest) {
+    // Group verification loads Gun, which is unnecessary for statement snapshots.
+    const [operation, request] = groupRequest;
+    const group = await import('./group-authority.mjs');
+    return JSON.stringify(group[operation](accounts, contextFor, now, request));
+  }
   if (mediaObject) {
     const owner = requireResult(objectPrincipal(mediaObject)), bindings = {};
     if (!accounts.has(owner) || accounts.size > 64) throw Error('unknown-media-owner');
@@ -200,7 +207,7 @@ function verify({principal, trust, now, genesis, entries, record, grant, signatu
 }
 
 try {
-  const outcome = verify(JSON.parse(readFileSync(0, 'utf8')));
+  const outcome = await verify(JSON.parse(readFileSync(0, 'utf8')));
   process.stdout.write(outcome ?? 'accepted');
 } catch {
   process.exitCode = 1;
