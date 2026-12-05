@@ -9,8 +9,8 @@ import subprocess
 import uuid
 
 
-# A tmpfs inside the disposable container, never a host path.
-TMPFS = ('--tmpfs', '/tmp')
+# A size-capped tmpfs inside the disposable container, never a host path (same options as check-runtime-compatibility.py).
+TMPFS = ('--tmpfs', '/tmp:rw,nosuid,nodev,size=32m')
 
 
 def main():
