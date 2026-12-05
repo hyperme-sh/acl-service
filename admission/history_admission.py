@@ -15,6 +15,10 @@ class RotationFork(AdmissionRejected):
     """Conflicting authenticated rotations have frozen this account."""
 
 
+class _HistoryEvaluationExpired(AdmissionRejected):
+    """The observation no longer belongs to the current evaluation second."""
+
+
 @dataclass(frozen=True)
 class EnrollmentGrant:
     """Provisioned for a principal created under exclusive ACL authority from genesis."""
@@ -78,12 +82,18 @@ class HistoryAdmission:
 
     def observe_store_head(self, principal: str):
         """Observe committed authority for recovery and wrap; never authorize a later write."""
-        head, _, _ = self._observed_snapshot(principal)
+        try:
+            head, _, _ = self._observed_snapshot(principal)
+        except _HistoryEvaluationExpired:
+            # Give fresh verification a full evaluation second and reread authority.
+            now = self.clock()
+            time.sleep(int(now) + 1 - now)
+            head, _, _ = self._observed_snapshot(principal)
         return head
 
     def _require_evaluation(self, at):
         if int(self.clock()) != at:
-            raise AdmissionRejected("history evaluation expired")
+            raise _HistoryEvaluationExpired("history evaluation expired")
 
     def _observed_snapshot(self, principal):
         at = int(self.clock())

@@ -27,13 +27,36 @@ class HistoryFreshnessTests(unittest.TestCase):
         row = self.adapter.read_store_row("synthetic", "wraps", "wrap")
         self.assertEqual(row, {"generation": 0, "head": self.head, "row": None})
 
+    def test_expired_head_observation_reloads_authority_in_a_fresh_second(self):
+        attempts = []
+
+        def verify(principal, at, **inputs):
+            attempts.append(at)
+            if len(attempts) == 1:
+                self.now = 101.75
+            return json.dumps(self.head).encode()
+
+        def sleep(delay):
+            self.now += delay
+
+        with (patch.object(self.adapter, "_run_verifier", side_effect=verify),
+              patch.object(self.store, "read_authority", wraps=self.store.read_authority) as read,
+              patch("history_admission.time.sleep", side_effect=sleep) as wait):
+            self.assertEqual(self.adapter.observe_store_head("synthetic"), self.head)
+        self.assertEqual(attempts, [100, 102])
+        self.assertEqual(read.call_count, 2)
+        wait.assert_called_once_with(0.25)
+
     def test_verifier_crossing_a_second_cannot_publish_a_head(self):
         def verify(*args, **kwargs):
             self.now += 1
             return json.dumps(self.head).encode()
-        self.adapter._run_verifier = verify
-        with self.assertRaisesRegex(AdmissionRejected, "evaluation expired"):
+        with (patch.object(self.adapter, "_run_verifier", side_effect=verify) as run,
+              patch("history_admission.time.sleep") as wait,
+              self.assertRaisesRegex(AdmissionRejected, "evaluation expired")):
             self.adapter.observe_store_head("synthetic")
+        self.assertEqual(run.call_count, 2)
+        wait.assert_called_once()
 
     def test_floor_observation_crossing_a_second_cannot_publish_a_head(self):
         original = self.store.observe_head
