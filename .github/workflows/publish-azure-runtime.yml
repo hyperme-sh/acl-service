@@ -106,7 +106,13 @@ jobs:
             test "$(manifest_digest "$target")" = "$DIGEST"
           elif [[ "$(cat "$DOCKER_CONFIG/lookup.err")" == "no such manifest: $target" ||
                     "$(cat "$DOCKER_CONFIG/lookup.err")" == "manifest unknown" ]]; then
-            docker buildx imagetools create --prefer-index=false --tag "$target" "$source@$DIGEST"
+            snapshot="$DOCKER_CONFIG/qualified"
+            mkdir "$snapshot"
+            skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests \
+              "docker://$source:$VERSION_TAG" "dir:$snapshot"
+            printf '%s  %s\n' "${DIGEST#sha256:}" "$snapshot/manifest.json" | sha256sum --check --status
+            skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests \
+              "dir:$snapshot" "docker://$target"
           else
             cat "$DOCKER_CONFIG/lookup.err" >&2
             exit 1
