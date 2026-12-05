@@ -34,7 +34,7 @@ RUN node /tmp/prepare_node_notices.mjs node_modules npm-notices.json /tmp/npm-no
 COPY admission/rotation_publish_source.py admission/rotation_witness_source.py admission/rotation-witness.mjs admission/signed_store_source.py admission/credential_source.py admission/credential-graph.mjs admission/device_transfer_source.py admission/device-transfer.mjs admission/device-wallet-proof.mjs admission/history_admission.py admission/contact_source.py admission/contact-document.mjs admission/first_media_owner.py admission/verify.mjs admission/group-authority.mjs admission/store-operation.mjs admission/statement_source.py admission/statement-graph.mjs admission/app-object-policy.mjs admission/statement-quota.mjs admission/delegation_source.py admission/delegation-graph.mjs admission/media_source.py admission/group_source.py admission/group_membership.py admission/group_key_source.py admission/group_wrap_source.py admission/group_item_source.py admission/group_owner_wrap_source.py admission/group_item_grants.py ./
 
 FROM python:3.15-slim-bookworm AS media-contract
-RUN pip install --no-cache-dir cryptography==50.0.2
+RUN pip install --no-cache-dir --only-binary :all: cryptography==50.0.2
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=verifier /usr/local/bin/node /usr/local/bin/node
