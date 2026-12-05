@@ -106,7 +106,8 @@ and database middleware have not yet been converted to replaceable storage APIs.
 
 `sonar-project.properties` ignores the path-traversal taint rule for the operator
 command-line tools listed there, because their path arguments name the operator's
-own files. Package installs in CI and image builds use `--no-build`,
+own files, and the publicly-writable-directory rule for the container tmpfs
+argument in `scripts/check-runtime-startup.py`. Package installs in CI and image builds use `--no-build`,
 `--only-binary :all:` or `--ignore-scripts` wherever the install is wheels-only;
 the two source-tree syncs in `scripts/check-package.sh` and
 `scripts/check-postgres.sh` build this checkout and carry a justified NOSONAR.

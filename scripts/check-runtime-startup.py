@@ -9,7 +9,8 @@ import subprocess
 import uuid
 
 
-TMPFS = ('--tmpfs', '/tmp')  # NOSONAR: tmpfs inside the disposable container, never a host path
+# A tmpfs inside the disposable container, never a host path.
+TMPFS = ('--tmpfs', '/tmp')
 
 
 def main():
