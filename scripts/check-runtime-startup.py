@@ -9,6 +9,10 @@ import subprocess
 import uuid
 
 
+# A size-capped tmpfs inside the disposable container, never a host path (same options as check-runtime-compatibility.py).
+TMPFS = ('--tmpfs', '/tmp:rw,nosuid,nodev,size=32m')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image_id', help='Exact local image ID; tags and remote references are refused')
@@ -40,7 +44,7 @@ def main():
     def run_probe(phase, schema_mount=()):
         flags = [argument for name, value in fixture.items() for argument in ('--env', name + '=' + value)]
         print(docker('run', '--rm', '--name', probe, '--network', network,
-                     '--read-only', '--tmpfs', '/tmp', *mounts, *schema_mount, *flags,
+                     '--read-only', *TMPFS, *mounts, *schema_mount, *flags,
                      args.image_id, 'python', '-I', '/checks/tests/runtime_startup_probe.py', phase), end='')
     try:
         docker('network', 'create', '--internal', network)
@@ -49,7 +53,7 @@ def main():
         schema = runpy.run_path(str(root / 'tests/db_schema.py'))
         with schema["checkout"](root / 'uv.lock') as source:
             run_probe('initialize', ('--mount', f'type=bind,src={source},dst=/db-schema,readonly'))
-        docker('run', '--detach', '--name', app, '--network', network, '--read-only', '--tmpfs', '/tmp',
+        docker('run', '--detach', '--name', app, '--network', network, '--read-only', *TMPFS,
                '--env', 'DATABASE_URL=' + url, '--env', 'SERVICE_NAME=acl-service',
                '--env', 'FASTAPI_ENV=production', '--env', 'JWT_SECRET=' + secrets.token_hex(32),
                '--env', 'REFRESH_TOKEN_SECRET=' + secrets.token_hex(32), args.image_id)

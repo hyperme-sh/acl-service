@@ -5,7 +5,7 @@ unset PYTHONPATH UV_NO_SYNC SKIP_TESTCONTAINERS
 if (( $# )); then echo 'Usage: bash scripts/check-package.sh' >&2; exit 2; fi
 check_lock() { uv lock --check; }
 sync_environment() {
-  uv sync --frozen --python 3.13
+  uv sync --frozen --python 3.13  # NOSONAR: installs this checkout editable; every dependency comes from uv.lock
   "${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}/bin/python" scripts/verify_preparation_environment.py "$PWD"
 }
 scratch=$(mktemp -d)
@@ -45,7 +45,7 @@ fi
 uv run --frozen pytest -q tests_tools
 uv export --frozen --no-emit-project --format requirements-txt --output-file "$scratch/requirements.txt" >/dev/null
 uv venv --python 3.13 "$scratch/venv"
-uv pip sync --python "$scratch/venv/bin/python" "$scratch/requirements.txt"
+uv pip sync --no-build --python "$scratch/venv/bin/python" "$scratch/requirements.txt"
 uv pip uninstall --python "$scratch/venv/bin/python" spanopticon-models auth-service controlplane-core controlplane-api controlplane-tenancy controlplane-identity controlplane-db controlplane-events operator-ban-store
 bash scripts/install-qualified.sh "$scratch/venv/bin/python" "$scratch"/dist/*.whl
 cp -R tests_artifacts "$scratch/"

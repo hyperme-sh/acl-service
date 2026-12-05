@@ -30,8 +30,8 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --prefix admission --ignore-scripts --no-audit
-      - run: npm ci --prefix sociacl-transfer-source/typescript/ids && npm run --prefix sociacl-transfer-source/typescript/ids build
-      - run: npm ci --prefix sdk-transfer-source/packages/sea-device-link && npm run --prefix sdk-transfer-source/packages/sea-device-link build
+      - run: npm ci --prefix sociacl-transfer-source/typescript/ids --ignore-scripts && npm run --prefix sociacl-transfer-source/typescript/ids build
+      - run: npm ci --prefix sdk-transfer-source/packages/sea-device-link --ignore-scripts && npm run --prefix sdk-transfer-source/packages/sea-device-link build
       - run: node browser/device-transfer/check.mjs
         env:
           SOCIACL_SOURCE: ${{ github.workspace }}/sociacl-transfer-source

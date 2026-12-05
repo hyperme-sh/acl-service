@@ -101,3 +101,13 @@ operations use `PolicyStore`, with shared in-memory/PostgreSQL contract tests;
 the probe selects its event publisher through the transport factory. Direct
 SQL inspection is adapter-specific evidence only. Remaining SociACL repositories
 and database middleware have not yet been converted to replaceable storage APIs.
+
+## Static analysis settings
+
+`sonar-project.properties` ignores the path-traversal taint rule for the operator
+command-line tools listed there, because their path arguments name the operator's
+own files. The startup check mounts a size-capped tmpfs (`rw,nosuid,nodev,size=32m`),
+the same options as the runtime compatibility check. Package installs in CI and image builds use `--no-build`,
+`--only-binary :all:` or `--ignore-scripts` wherever the install is wheels-only;
+the two source-tree syncs in `scripts/check-package.sh` and
+`scripts/check-postgres.sh` build this checkout and carry a justified NOSONAR.
