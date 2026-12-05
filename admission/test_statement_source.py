@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 from statement_source import StatementSource
+from acl_service.infrastructure.authority_checkpoint import authority_digest
 from acl_service.infrastructure.sqlite_history_store import SqliteHistoryStore
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 TENANT = '01234567-89ab-cdef-0123-456789abcdef'
@@ -31,6 +32,63 @@ class StatementUnits(unittest.TestCase):
         with self.assertRaises(HistoryConflict): self.source.append('forum', 100, first['fence'], [{}])
         reopened = StatementSource(self.store, TENANT, clock=lambda: self.now, verifier=self.verify)
         self.assertEqual(reopened.read('forum', 100)['snapshot']['rows'], [{'signed': 'one'}])
+
+    def test_authority_digest_preserves_existing_checkpoints_in_one_query(self):
+        store = SqliteHistoryStore(Path(self.tmp.name) / 'digest.db')
+        with store._transaction(write=True) as db:
+            cases = [
+                ([], '4f5c57c44ad791c067464ad7c3b5c31d5731894ed39a59d709f695c689ef92a2'),
+                ([
+                    ("INSERT INTO history_accounts VALUES (?, ?)", ('z', b'z')),
+                    ("INSERT INTO history_accounts VALUES (?, ?)", ('a', b'a\x00')),
+                ], 'f25b8e182debd7fc6a4c27b3fe63e47843e5390c3ba8953bae932ec7bcd74e9d'),
+                ([
+                    ("INSERT INTO history_entries VALUES (?, ?, ?)", ('z', 11, b'late')),
+                    ("INSERT INTO history_entries VALUES (?, ?, ?)", ('z', 2, b'early')),
+                    ("INSERT INTO history_head_floors VALUES (?, ?)", ('z', 101)),
+                    ("INSERT INTO history_head_floors VALUES (?, ?)", ('a', 0)),
+                ], 'a4db44b3cc10f03558043175166e4cd4e00b7b424a42ca0b678812a6ef88f547'),
+            ]
+            for inserts, expected in cases:
+                for sql, arguments in inserts:
+                    db.execute(sql, arguments)
+                queries = []
+                db.set_trace_callback(queries.append)
+                try:
+                    self.assertEqual(authority_digest(db).hex(), expected)
+                finally:
+                    db.set_trace_callback(None)
+                self.assertEqual(len(queries), 1)
+
+    def test_reads_all_account_histories_in_three_queries_in_revision_order(self):
+        self.store.enroll('another-owner', b'{}')
+        self.store.append('owner', 0, b'{"kind":"revoke","issuedAt":1}')
+        self.store.append('owner', 1, b'{"kind":"revoke","issuedAt":2}')
+        with self.store._transaction(write=False) as db:
+            queries = []
+            db.set_trace_callback(queries.append)
+            accounts = self.source._accounts(db)
+            db.set_trace_callback(None)
+        self.assertEqual(list(accounts), ['another-owner', 'owner'])
+        self.assertEqual(accounts['another-owner'].entries, ())
+        self.assertEqual(accounts['owner'].entries, (
+            b'{"kind":"revoke","issuedAt":1}', b'{"kind":"revoke","issuedAt":2}',
+        ))
+        self.assertEqual(len(queries), 3)
+
+    def test_snapshot_expiration_at_commit_rolls_back_floor_observation(self):
+        calls = 0
+
+        def cross_evaluation_second():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                self.now = 101
+
+        with self.assertRaisesRegex(HistoryConflict, 'statement evaluation expired'):
+            self.source.read('forum', 100, cross_evaluation_second)
+        with self.store._transaction(write=False) as db:
+            self.assertIsNone(db.execute('SELECT head FROM history_head_floors').fetchone())
 
     def test_statement_scope_startup_is_read_only_and_checks_the_bound_forum(self):
         self.source.check_scope('forum', forum='forum-owner')

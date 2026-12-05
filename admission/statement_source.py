@@ -98,16 +98,17 @@ class StatementSource:
                           "(SELECT COALESCE(SUM(length(entry)),0) FROM history_entries)").fetchone()[0]
         if size > MAX_BYTES:
             raise AdmissionRejected("identity capacity")
-        accounts = {}
-        for principal, genesis in db.execute("SELECT principal,genesis FROM history_accounts ORDER BY principal"):
-            entries = tuple(row[0] for row in db.execute(
-                "SELECT entry FROM history_entries WHERE principal=? ORDER BY revision", (principal,)))
-            if any(row.startswith(FORK_PREFIX) for row in entries):
-                raise AdmissionRejected("frozen identity history")
-            accounts[principal] = HistorySnapshot(principal, genesis, entries)
-        if not accounts or len(accounts) > 64:
+        accounts = {principal: genesis for principal, genesis in db.execute(
+            "SELECT principal,genesis FROM history_accounts ORDER BY principal")}
+        if not 1 <= len(accounts) <= 64:
             raise AdmissionRejected("identity capacity")
-        return accounts
+        entries = {principal: [] for principal in accounts}
+        for principal, row in db.execute("SELECT principal,entry FROM history_entries ORDER BY principal,revision"):
+            if row.startswith(FORK_PREFIX):
+                raise AdmissionRejected("frozen identity history")
+            entries[principal].append(row)
+        return {principal: HistorySnapshot(principal, genesis, tuple(entries[principal]))
+                for principal, genesis in accounts.items()}
 
     @staticmethod
     def _fixture_accounts(doc):
