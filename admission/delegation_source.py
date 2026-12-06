@@ -65,6 +65,6 @@ class DelegationSource(StatementSource):
         with self.store._transaction(write=False, before_commit=guard) as db:
             _, doc = self._load(db, scope, at)
             result = self._verify(self._scope_accounts(db, doc), doc, at, [], False,
-                                  publication={**publication, "tenant_id": self.tenant})
+                                  {**publication, "tenant_id": self.tenant})
             if result.get("publicationAuthorized") is not True:
                 raise AdmissionRejected("Publication authority refused")

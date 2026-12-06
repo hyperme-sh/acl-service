@@ -141,7 +141,12 @@ class StatementSource:
         db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
         self._checkpoint(db, scope, row, write=True)
 
-    def _verify(self, accounts, doc, at, candidates, statement_only, update=None, *, owner_resolution=None):
+    def _verify(self, accounts, doc, at, candidates, statement_only, update=None):
+        return self._verify_statement_graph(accounts, doc, at, candidates, statement_only, update)
+
+    def _verify_statement_graph(
+        self, accounts, doc, at, candidates, statement_only, update=None, *, owner_resolution=None
+    ):
         principal = next(iter(accounts))
         account = accounts[principal]
         verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
@@ -263,7 +268,7 @@ class StatementSource:
                 raise AdmissionRejected("statement rotation mode differs")
             accounts = self._scope_accounts(db, doc)
             held, limit = floors._read(db, scope, list(accounts))
-            result = self._verify(accounts, doc, at, [], False, owner_resolution={
+            result = self._verify_statement_graph(accounts, doc, at, [], False, owner_resolution={
                 "key": key, "floors": {principal: floor.to_json() for principal, floor in held.items()},
             })
             guard()
