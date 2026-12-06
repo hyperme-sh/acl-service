@@ -1,8 +1,10 @@
-import {createECDH, generateKeyPairSync, randomBytes, sign} from 'node:crypto';
+import {createECDH, createHash, generateKeyPairSync, randomBytes, sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {lengthPrefixed, linkId, principalFromSec1, signWithKeyring} from 'sociacl-ids';
+import {agentDelegationBytes, agentRevocationBytes, formatPrincipalKey, lengthPrefixed, linkId,
+  parseAgentDelegation, principalFromSec1, signWithKeyring} from 'sociacl-ids';
+import {signOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 
-const {at, tenant, scope, fixture} = JSON.parse(readFileSync(0, 'utf8'));
+const {at, tenant, scope, fixture, forum} = JSON.parse(readFileSync(0, 'utf8'));
 const take = result => {
   if (!result.ok) throw Error(result.reason);
   return result.value;
@@ -12,11 +14,15 @@ const jwk = {...witness.publicKey.export({format: 'jwk'}), kid: 'signup-witness'
   alg: 'ES256', use: 'sig', key_ops: ['verify'], notBefore: at - 60, notAfter: at + 600};
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const order = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
-function sample(wallet, role) {
-  const signing = createECDH('prime256v1');
-  const encryption = createECDH('prime256v1');
-  const principal = take(principalFromSec1(signing.generateKeys()));
-  const epub = take(principalFromSec1(encryption.generateKeys()));
+function freshKey() {
+  const key = createECDH('prime256v1');
+  key.generateKeys();
+  return key;
+}
+
+function sample(wallet, role, signing = freshKey()) {
+  const principal = take(principalFromSec1(signing.getPublicKey()));
+  const epub = take(principalFromSec1(freshKey().getPublicKey()));
   const withSigningKey = bytes => take(signWithKeyring(signing.getPrivateKey(), bytes, principal));
   const genesis = {v: 1, kind: 'genesis-epub', issuedAt: at, principal, epub,
     keySig: withSigningKey(take(lengthPrefixed(['sociacl-genesis-epub-v1', principal, epub, String(at)])))};
@@ -36,6 +42,56 @@ function sample(wallet, role) {
   return {attest, body: {wallet, principal, genesis, nonce, expiresAt, signature: withSigningKey(proof),
     ...(disposable ? {fixture: disposable} : {})}};
 }
-const wallet = '0x' + randomBytes(20).toString('hex');
-console.log(JSON.stringify({jwk, first: sample(wallet, 'owner'), replacement: sample(wallet, 'owner'),
-  other: sample('0x' + randomBytes(20).toString('hex'), 'agent')}));
+function ownership(object, owner, key) {
+  return {kind: 'object', soul: object,
+    record: take(signOwnerObjectRecord({object, owner, issuedAt: at}, key, owner))};
+}
+
+function delegation(object, principal, key, agent) {
+  const prefix = createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', object]))
+    .digest('hex').slice(0, 32);
+  const record = {v: 1, principal, agent, audience: 'https://test.s3r.ch', scopes: ['forum:read'],
+    nonce: prefix + randomBytes(16).toString('hex'), issuedAt: at, expiresAt: at + 60};
+  return {kind: 'delegation',
+    record: {...record, sig: take(signWithKeyring(key, agentDelegationBytes(record), principal))}};
+}
+
+function revocation({record}, key) {
+  const {principal} = record;
+  const revoke = {v: 1, principal, delegationId: take(parseAgentDelegation(record)).id, issuedAt: at};
+  return {kind: 'revocation',
+    record: {...revoke, sig: take(signWithKeyring(key, agentRevocationBytes(revoke), principal))}};
+}
+
+const freshWallet = () => '0x' + randomBytes(20).toString('hex');
+const wallet = freshWallet();
+const ownerKey = freshKey();
+const agentKey = freshKey();
+const agentWallet = freshWallet();
+const first = sample(wallet, 'owner', ownerKey);
+const other = sample(agentWallet, 'agent', agentKey);
+const output = {jwk, first, other, replacement: sample(wallet, 'owner')};
+
+if (fixture) {
+  const owner = first.body.principal;
+  const fixtureForum = 'forum_' + formatPrincipalKey(owner) + '_' + '04'.repeat(16);
+  const {genesis, peerBinding} = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
+  const ordinaryKey = Buffer.alloc(32);
+  ordinaryKey[31] = 1;
+  const successor = sample(freshWallet(), 'successor-agent');
+  const firstGrant = delegation(fixtureForum, owner, ownerKey.getPrivateKey(), other.body.principal);
+  const successorGrant = delegation(forum, genesis, ordinaryKey, successor.body.principal);
+
+  Object.assign(output, {
+    successor,
+    successorReplacement: sample(freshWallet(), 'successor-agent'),
+    duplicatePrincipal: sample(freshWallet(), 'successor-agent', agentKey),
+    duplicateWallet: sample(agentWallet, 'successor-agent'),
+    baseForumRow: ownership(forum, genesis, ordinaryKey),
+    fixtureForumRow: ownership(fixtureForum, owner, ownerKey.getPrivateKey()),
+    firstGrant, successorGrant, successorRevocation: revocation(successorGrant, ordinaryKey),
+    ordinaryGrant: delegation(forum, genesis, ordinaryKey, peerBinding.principal),
+  });
+}
+
+console.log(JSON.stringify(output));

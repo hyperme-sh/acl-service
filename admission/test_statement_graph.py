@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from delegation_source import DelegationSource
 from statement_source import StatementSource, encoded
 from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected
 from acl_service.domain.history_store import HistoryConflict
@@ -132,56 +133,95 @@ class GraphContracts(unittest.TestCase):
             with self.assertRaisesRegex(AdmissionRejected, 'not provisioned'):
                 self.source._load(db, expired_args[0], at)
 
-    def test_disposable_signup_is_scoped_and_can_resume_retirement(self):
+    def test_three_disposable_signups_share_a_reservation_and_resume_retirement(self):
         scope, at = 'disposable', self.f['now']
         fixture = {'id': 'a' * 64, 'until': at + 300}
+        forum = self.rows['forum']
         generated = json.loads(subprocess.run(
             ['node', 'test-signup-fixture.mjs'],
-            input=encoded({'at': at, 'tenant': self.source.tenant, 'scope': scope, 'fixture': fixture}),
+            input=encoded({'at': at, 'tenant': self.source.tenant, 'scope': scope,
+                           'fixture': fixture, 'forum': forum}),
             stdout=subprocess.PIPE, check=True,
         ).stdout)
         trust = {key: self.f[key] for key in ('jwks', 'policy', 'pinnedIss')}
         trust['jwks'] = {'keys': [*trust['jwks']['keys'], generated['jwk']]}
-        self.source.provision(scope, self.rows['forum'], trust, at + 60, exclusive_grant=lambda *args: True)
+        self.source.provision(scope, forum, trust, at + 60, exclusive_grant=lambda *args: True)
         with self.store._transaction(write=True) as db:
             held, doc = self.source._load(db, scope, at)
             doc['rotationMode'] = 'owner-chain'
             self.source._save_scope(db, scope, held, doc)
-        owner, agent = generated['first'], generated['other']
-        body = owner['body']
-        with self.assertRaises(HistoryConflict):
-            self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None)
+
+        def enroll(name, body=None):
+            sample = generated[name]
+            return self.source.enroll_test_signup(scope, sample['body'] if body is None else body,
+                                                  lambda *_: sample['attest'], lambda: None)
+
+        with self.assertRaisesRegex(HistoryConflict, 'fixture is closed'):
+            enroll('successor')
         self.assertEqual(self.source.control_squad_fixture(scope, {'action': 'pending'}, lambda: None), {'pending': None})
         self.assertEqual(self.source.control_squad_fixture(scope, fixture | {'action': 'reserve', 'run': '123'},
                                                           lambda: None), {'reserved': True})
         self.assertEqual(self.source.control_squad_fixture(scope, {'action': 'pending'}, lambda: None),
                          {'pending': fixture | {'run': '123'}})
+        body = generated['first']['body']
         with self.assertRaises(AdmissionRejected):
-            self.source.enroll_test_signup(scope, {key: item for key, item in body.items() if key != 'fixture'},
-                                           lambda *_: owner['attest'], lambda: None)
-        for sample in (owner, agent):
-            self.assertTrue(self.source.enroll_test_signup(scope, sample['body'], lambda *_: sample['attest'], lambda: None))
-            self.assertIsNone(self.store.read(sample['body']['principal']))
-        self.assertFalse(self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None))
-        with self.assertRaises(HistoryConflict):
-            self.source.enroll_test_signup(scope, generated['replacement']['body'],
-                                           lambda *_: generated['replacement']['attest'], lambda: None)
-        active = self.source.read(scope, at)['snapshot']['history']['accounts']
-        self.assertEqual({row['principal'] for row in active},
-                         {self.f['genesis'], body['principal'], agent['body']['principal']})
-        self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'retire'}, lambda: None),
-                         {'state': 'settling'})
-        with self.assertRaises(HistoryConflict):
-            self.source.enroll_test_signup(scope, body, lambda *_: owner['attest'], lambda: None)
-        with patch.object(self.source, 'clock', return_value=at + 11):
-            self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'retire'}, lambda: None),
-                             {'state': 'retiring', 'owner': body['principal'], 'forums': []})
-            self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'finish'}, lambda: None),
-                             {'state': 'closed'})
-            self.assertEqual(self.source.retire_squad_fixture(scope, fixture | {'action': 'retire'}, lambda: None),
-                             {'state': 'closed'})
-            current = self.source.read(scope, at + 11)['snapshot']['history']['accounts']
-        self.assertEqual({row['principal'] for row in current}, {self.f['genesis']})
+            enroll('first', {key: item for key, item in body.items() if key != 'fixture'})
+        for name in ('first', 'other'):
+            self.assertTrue(enroll(name))
+            self.assertFalse(enroll(name))
+        with self.assertRaisesRegex(HistoryConflict, 'role already bound'):
+            enroll('replacement')
+
+        for name in ('duplicatePrincipal', 'duplicateWallet'):
+            with self.subTest(name=name), self.assertRaisesRegex(HistoryConflict, 'signup already bound'):
+                enroll(name)
+        successor_body = generated['successor']['body']
+        for role in ('agent', 'extra-agent'):
+            with self.subTest(role=role), self.assertRaises(AdmissionRejected):
+                enroll('successor', successor_body | {'fixture': fixture | {'role': role}})
+        self.assertTrue(enroll('successor'))
+        self.assertFalse(enroll('successor'))
+        with self.assertRaisesRegex(HistoryConflict, 'role already bound'):
+            enroll('successorReplacement')
+
+        participants = {generated[name]['body']['principal'] for name in ('first', 'other', 'successor')}
+        for principal in participants:
+            self.assertIsNone(self.store.read(principal))
+        current = self.source.read(scope, at)
+        self.assertEqual({row['principal'] for row in current['snapshot']['history']['accounts']},
+                         participants | {self.f['genesis']})
+
+        forums = [generated['baseForumRow'], generated['fixtureForumRow']]
+        self.assertTrue(self.source.append(scope, at, current['fence'], forums, statement_only=False))
+        # Exercise the protected forum journal against the same disposable store.
+        with patch.object(self.store, 'provisioned_statements', True, create=True), patch.object(
+                self.store, 'tenant', self.source.tenant, create=True):
+            delegations = DelegationSource(self.store, self.source.tenant, clock=lambda: at,
+                                           audience='https://test.s3r.ch')
+        grants = [generated[name] for name in ('firstGrant', 'successorGrant', 'successorRevocation', 'ordinaryGrant')]
+        fence = delegations.read(scope, at)['fence']
+        self.assertTrue(delegations.append(scope, at, fence, grants))
+        self.assertEqual(delegations.read(scope, at)['snapshot']['rows'], grants)
+
+        retire = fixture | {'action': 'retire'}
+        self.assertEqual(self.source.retire_squad_fixture(scope, retire, lambda: None), {'state': 'settling'})
+        with self.assertRaisesRegex(HistoryConflict, 'fixture is closed'):
+            enroll('successor')
+        self.assertEqual(delegations.read(scope, at)['snapshot']['rows'], [generated['ordinaryGrant']])
+
+        settled = at + 11
+        reopened = StatementSource(self.store, self.source.tenant, clock=lambda: settled)
+        self.assertEqual(reopened.retire_squad_fixture(scope, retire, lambda: None),
+                         {'state': 'retiring', 'owner': body['principal'], 'forums': [forums[1]['soul']]})
+        self.assertEqual(reopened.retire_squad_fixture(scope, fixture | {'action': 'finish'}, lambda: None),
+                         {'state': 'closed'})
+        self.assertEqual(reopened.retire_squad_fixture(scope, retire, lambda: None), {'state': 'closed'})
+        with self.assertRaisesRegex(HistoryConflict, 'fixture is closed'), patch.object(
+                self.source, 'clock', return_value=settled):
+            enroll('successor')
+        current = reopened.read(scope, settled)['snapshot']
+        self.assertEqual({row['principal'] for row in current['history']['accounts']}, {self.f['genesis']})
+        self.assertEqual(current['rows'], [forums[0]])
 
     def test_signed_room_owner_and_grants_share_the_protected_fence(self):
         at = self.f['now']

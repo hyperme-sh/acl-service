@@ -681,15 +681,25 @@ retry with the same wallet, principal and signed genesis returns
 next statement snapshot includes the newly enrolled account. The source's
 existing account and snapshot limits still apply.
 
-The scheduled Squad check can include a `fixture` field with a capability
-digest, signup deadline and owner or agent role. The SEA proof signs these
-fields as a suffix to the signup authority. The exact two roles live in the
-checkpointed TEST statement scope as genesis-only identities, outside the
-permanent account history. The same TEST service binding can call
-`test-squad-retirement` with the fixture digest and deadline. Retirement
-removes its identities, statements and delegations in one transaction. The
-retiring entry retains its exact forum targets until the site confirms
-roster cleanup. The final state rejects stale enrollment through the deadline.
+The scheduled Squad check can include a `fixture` object with `id` (the
+reservation capability digest), `until` (the signup deadline), and `role`.
+Use `owner` for the owner, `agent` for the first agent, and `successor-agent`
+for the optional second agent. The SEA proof appends the following suffix to
+the signup authority field.
+
+```text
+:squad:{id}:{role}:{until}
+```
+
+Each role binds one distinct wallet and SEA principal. An authorized retry
+with the same role, wallet, principal, and signed genesis returns
+`{"created":false}`. The reservation stores its roles in the checkpointed TEST
+statement scope as genesis-only identities, outside the permanent account
+history. The same TEST service binding can call `test-squad-retirement` with
+the fixture digest and deadline. Retirement removes the reservation's
+identities, statements and delegations in one transaction. The retiring entry
+retains its exact forum targets until the site confirms roster cleanup. The
+final state rejects stale enrollment through the deadline.
 
 `MediaSource.consume_allocation` is the internal atomic consumption boundary for
 new media allocations. Its trusted adapter supplies a configured signature

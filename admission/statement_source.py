@@ -33,7 +33,7 @@ def squad_fixture_binding(value, *, signup):
     if (not isinstance(value, dict) or set(value) != required
             or not isinstance(value["id"], str) or re.fullmatch(r"[0-9a-f]{64}", value["id"]) is None
             or type(value["until"]) is not int or value["until"] < 1
-            or (value["role"] not in ("owner", "agent") if signup
+            or (value["role"] not in ("owner", "agent", "successor-agent") if signup
                 else value["action"] not in ("retire", "finish"))):
         raise AdmissionRejected("invalid TEST Squad fixture")
     return value
