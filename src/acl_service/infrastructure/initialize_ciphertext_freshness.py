@@ -8,13 +8,14 @@ import sqlite3
 import tempfile
 
 from acl_service.infrastructure.authority_checkpoint import authority_digest
+from acl_service.infrastructure.regular_input import open_regular_input
 
 
 def initialize(snapshot: Path, expected: str, output: Path):
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         copy = Path(directory) / "snapshot"
         digest = hashlib.sha256()
-        with snapshot.open("rb") as source, copy.open("xb") as target:
+        with open_regular_input(snapshot) as source, copy.open("xb") as target:
             while chunk := source.read(1024 * 1024):
                 digest.update(chunk)
                 target.write(chunk)
