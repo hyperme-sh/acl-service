@@ -66,7 +66,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
 
-      - name: Copy the qualified image without rebuilding and protect the tag
+      - name: Copy the qualified image without rebuilding and verify the tag
         env:
           DIGEST: ${{ steps.release.outputs.digest }}
           ACR_TENANT: ${{ vars.AZURE_TENANT_ID }}
@@ -120,14 +120,7 @@ jobs:
           test "$(manifest_digest "$target")" = "$DIGEST"
           tag_url="https://$server/acr/v1/$repository/_tags/$VERSION_TAG?api-version=2021-07-01"
           manifest_url="https://$server/acr/v1/$repository/_manifests/$DIGEST?api-version=2021-07-01"
-          metadata "$tag_url" --request PATCH --header 'Content-Type: application/json' \
-            --data '{"writeEnabled":false,"deleteEnabled":false}' >/dev/null
-          metadata "$manifest_url" --request PATCH --header 'Content-Type: application/json' \
-            --data '{"deleteEnabled":false}' >/dev/null
-          metadata "$tag_url" | jq -e --arg digest "$DIGEST" '.tag | .digest == $digest and
-            .changeableAttributes.writeEnabled == false and .changeableAttributes.deleteEnabled == false and
-            .changeableAttributes.readEnabled == true' >/dev/null
-          metadata "$manifest_url" | jq -e --arg digest "$DIGEST" '.manifest | .digest == $digest and
-            .changeableAttributes.deleteEnabled == false and .changeableAttributes.readEnabled == true' >/dev/null
+          metadata "$tag_url" | jq -e --arg digest "$DIGEST" '.tag | .digest == $digest' >/dev/null
+          metadata "$manifest_url" | jq -e --arg digest "$DIGEST" '.manifest | .digest == $digest' >/dev/null
           unset metadata_token
-          printf 'Protected %s at %s\n' "$target" "$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Verified %s at %s\n' "$target" "$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
