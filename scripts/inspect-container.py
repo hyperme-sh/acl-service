@@ -1,38 +1,81 @@
 """Inspect every retained layer without executing it."""
 import argparse
+from contextlib import ExitStack, contextmanager, suppress
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import stat
 import tarfile
-import tempfile
+import uuid
 
 
-def workspace_path(value):
-    workspace = Path.cwd()
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def require_private_directory(directory):
+    info = os.fstat(directory)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('Inspection directories must be owned and writable only by the operator')
+
+
+@contextmanager
+def inspection_parent(workspace, workspace_fd, value):
     path = Path(value)
+    if path.is_absolute():
+        try:
+            path = path.relative_to(workspace)
+        except ValueError:
+            raise ValueError('Inspection paths must stay inside the working directory') from None
     if not path.name or '..' in path.parts:
         raise ValueError('Inspection paths must stay inside the working directory')
-    parent = (workspace / path).parent.resolve(strict=True)
-    if not parent.is_relative_to(workspace):
-        raise ValueError('Inspection paths must stay inside the working directory')
-    return parent / path.name
+    directory = os.dup(workspace_fd)
+    try:
+        for component in path.parts[:-1]:
+            try:
+                child = os.open(component, DIRECTORY_FLAGS, dir_fd=directory)
+            except OSError as error:
+                raise ValueError('Inspection paths must use real directories inside the working directory') from error
+            os.close(directory)
+            directory = child
+            require_private_directory(directory)
+        yield directory, path.name
+    finally:
+        os.close(directory)
+
+
+def require_new_destination(directory, name):
+    try:
+        os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    raise ValueError('Inspection output directory already exists')
+
 
 def unpack_image(archive, destination, *, enforce_user=True):
-    archive = workspace_path(archive)
-    destination = workspace_path(destination)
-    if destination.exists() or destination.is_symlink():
-        raise ValueError('Inspection output directory already exists')
-    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, 'rb') as source:
+    workspace = Path.cwd()
+    with ExitStack() as stack:
+        workspace_fd = os.open('.', DIRECTORY_FLAGS)
+        stack.callback(os.close, workspace_fd)
+        require_private_directory(workspace_fd)
+        archive_dir, archive_name = stack.enter_context(inspection_parent(workspace, workspace_fd, archive))
+        output_dir, output_name = stack.enter_context(inspection_parent(workspace, workspace_fd, destination))
+        require_new_destination(output_dir, output_name)
+        fd = os.open(archive_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=archive_dir)
+        source = stack.enter_context(os.fdopen(fd, 'rb'))
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError('Image archive must be a regular file')
-        with tempfile.TemporaryDirectory(dir=destination.parent, prefix='.image-inspection-') as temporary:
-            staging = Path(temporary) / 'layers'
-            staging.mkdir(mode=0o700)
-            result = _inspect(source, staging, enforce_user)
-            staging.rename(destination)
+        # Stage relative to the private working directory held by this process.
+        staging = f'.image-inspection-{uuid.uuid4().hex}'
+        os.mkdir(staging, mode=0o700, dir_fd=workspace_fd)
+        try:
+            result = _inspect(source, Path(staging), enforce_user)
+            require_new_destination(output_dir, output_name)
+            os.rename(staging, output_name, src_dir_fd=workspace_fd, dst_dir_fd=output_dir)
             return result
+        finally:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(staging, dir_fd=workspace_fd)
 
 
 def _inspect(archive, destination, enforce_user):
@@ -63,8 +106,8 @@ def _inspect(archive, destination, enforce_user):
         return {"layers":len(manifest[0]["Layers"]),"user":config.get("config",{}).get("User", ""), "configured_environment_names": sorted(set(configured_names))}
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog='Run inside an operator-owned working directory.')
     parser.add_argument('archive', help='Saved image archive inside the working directory')
-    parser.add_argument('destination', help='New directory inside the working directory')
+    parser.add_argument('destination', help='New directory on the same filesystem inside the working directory')
     args = parser.parse_args()
     print(json.dumps(unpack_image(args.archive, args.destination)))

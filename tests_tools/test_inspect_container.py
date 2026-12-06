@@ -66,3 +66,29 @@ def test_failed_inspection_leaves_no_staged_output(saved_image):
     with pytest.raises(tarfile.ReadError):
         inspect_container.unpack_image(saved_image, 'inspection')
     assert set(saved_image.parent.iterdir()) == {saved_image}
+
+
+def test_refuses_linked_parent_even_inside_workspace(saved_image):
+    workspace = saved_image.parent
+    directory = workspace / 'real'
+    directory.mkdir()
+    (workspace / 'linked').symlink_to(directory, target_is_directory=True)
+    with pytest.raises(ValueError, match='real directories'):
+        inspect_container.unpack_image(saved_image, 'linked/inspection')
+    assert not list(directory.iterdir())
+
+
+def test_refuses_group_writable_parent(saved_image):
+    parent = saved_image.parent / 'shared'
+    parent.mkdir()
+    parent.chmod(0o770)
+    with pytest.raises(ValueError, match='writable only by the operator'):
+        inspect_container.unpack_image(saved_image, 'shared/inspection')
+    assert not list(parent.iterdir())
+
+
+def test_publishes_to_a_real_nested_directory(saved_image):
+    target = saved_image.parent / 'target'
+    target.mkdir()
+    inspect_container.unpack_image(saved_image, 'target/inspection')
+    assert (target / 'inspection/0/app/data.txt').read_bytes() == b'tested file'
