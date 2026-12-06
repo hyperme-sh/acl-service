@@ -81,12 +81,13 @@ async def test_authenticated_owner_chain_snapshot_and_anchored_floor(migrated_sy
         app = FastAPI()
         app.include_router(router, prefix='/api/v1')
         app.state.statement_bindings = {(tenant, 'service', scope): StatementBinding(
-            scope, graph, owner_chain_floors=PostgresForumOwnerChainFloors(store), owner_chain_snapshot=True)}
+            scope, graph, owner_chain_floors=PostgresForumOwnerChainFloors(store), owner_chain_snapshot=True,
+            owner_chain_resolve=True)}
         app.state.statement_slots = asyncio.Semaphore(2)
         app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
         app.dependency_overrides[deps.require_matched_tenant] = lambda: tenant
-        app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(
-            sub='service', scopes=['acl:statements:read', 'acl:statements:write'])
+        actor = SimpleNamespace(sub='service', scopes=['acl:statements:read', 'acl:statements:write'])
+        app.dependency_overrides[deps.get_current_user] = lambda: actor
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             path = f'/api/v1/acl/sociacl/statements/{scope}'
             response = await client.post(path + '/snapshot', json={'evaluatedAt': now})
@@ -98,11 +99,29 @@ async def test_authenticated_owner_chain_snapshot_and_anchored_floor(migrated_sy
             read_path = path + '/owner-chain-floor-read'
             assert (await client.post(read_path, json={'principal': principal})).json() == {
                 'initialized': True, 'floor': None}
-            advanced = await client.post(path + '/owner-chain-floor-advance', json={
-                'principal': principal, 'expectedPrev': None, 'next': fixture['floor']})
-            assert advanced.status_code == 200 and advanced.json() == {'ok': True}
+            resolve_path = path + '/owner-chain-resolve'
+            request = {'key': fixture['rows'][0]['record']['nextKey'], 'evaluatedAt': now}
+            assert (await client.post(resolve_path, json=request)).status_code == 403
+            actor.scopes.append('acl:statements:resolve-owner-chain')
+            assert (await client.post(resolve_path, json=request | {'evaluatedAt': now - 1})).status_code == 409
+            assert (await client.post(resolve_path, json=request | {'key': principal})).json() == {
+                'evaluatedAt': now, 'principal': None}
+            advanced = await client.post(resolve_path, json=request)
+            assert advanced.status_code == 200
+            assert advanced.json() == {
+                'evaluatedAt': now, 'principal': principal, 'before': None, 'floor': fixture['floor'],
+                'fence': response.json()['fence']}
+            assert (await client.post(resolve_path, json=request)).json() == advanced.json() | {
+                'before': fixture['floor']}
             assert (await client.post(read_path, json={'principal': principal})).json() == {
                 'initialized': True, 'floor': fixture['floor']}
+            detached = {'minSeq': 2, 'headSeq': 2, 'headId': 'a' * 64}
+            assert (await client.post(path + '/owner-chain-floor-advance', json={
+                'principal': principal, 'expectedPrev': fixture['floor'], 'next': detached,
+            })).status_code == 200
+            assert (await client.post(resolve_path, json=request)).status_code == 409
+            assert (await client.post(read_path, json={'principal': principal})).json() == {
+                'initialized': True, 'floor': detached}
         store.append(principal, 0, json.dumps(identity['oidc-rotate']).encode())
         with pytest.raises(AdmissionRejected):
             graph.read(scope, now)

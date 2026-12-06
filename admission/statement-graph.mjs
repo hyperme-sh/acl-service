@@ -2,8 +2,8 @@ import {authorizeAppObjectAppend, authorizeForumContributorAppend, requireCurren
 import {enforceStatementQuota} from './statement-quota.mjs';
 // Uses the same authenticated identity contexts as recovery admission.
 import {resolveStoreAccount, verifyObjectRecord, verifySeeGrant, verifyPostGrant,
-  parseObjectRecord, parseSeeGrant, parsePostGrant, grantSoul, postSoul, objectPrincipal, verifyKeySignature} from 'sociacl-ids';
-import {ownerRotateId, parseOwnerRotate, resolveOwnerChain, verifyOwnerObjectRecord,
+  parseObjectRecord, parsePrincipalId, parseSeeGrant, parsePostGrant, grantSoul, postSoul, objectPrincipal, verifyKeySignature} from 'sociacl-ids';
+import {advanceOwnerChainFloor, ownerRotateId, parseOwnerRotate, resolveOwnerChain, verifyOwnerObjectRecord,
   verifyOwnerSeeGrant, verifyOwnerPostGrant} from 'sociacl-ids/owner-chain';
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
 
@@ -30,6 +30,9 @@ export function ownerRotations(accounts, graph) {
 
 export function statementGraph(accounts, contextFor, now, graph) {
   const ownerChain = graph.rotationMode === 'owner-chain';
+  const resolution = graph.ownerResolution;
+  if (resolution && (!ownerChain || graph.candidates.length || graph.statementOnly || !parsePrincipalId(resolution.key).ok))
+    throw Error('owner-resolution-requires-protected-read');
   const rotations = ownerChain ? ownerRotations(accounts, graph) : null;
   const ownerContext = {now, policy: {clockSkewSeconds: 0}};
   const histories = new Map();
@@ -41,9 +44,13 @@ export function statementGraph(accounts, contextFor, now, graph) {
     const diagnostics = [], head = resolveStoreAccount(principal, account.rotations, contextFor(account, now), diagnostics);
     if (diagnostics.length || !head.bindingEpub || head.rotations.length !== account.rotations.length ||
         account.entries.some(row => row.issuedAt > now)) throw Error('invalid-history');
-    const signing = ownerChain
-      ? take(resolveOwnerChain(principal, rotations.byPrincipal.get(principal) ?? [], ownerContext))
-      : head;
+    const ownerHistory = rotations?.byPrincipal.get(principal) ?? [];
+    const floor = resolution?.floors[principal];
+    const context = floor ? {...ownerContext, ...floor} : ownerContext;
+    const resolved = ownerChain ? resolveOwnerChain(principal, ownerHistory, context) : null;
+    if (resolution && (!resolved.ok || resolved.diagnostics.length ||
+        resolved.value.rotations.length !== ownerHistory.length)) return {conflict: true};
+    const signing = resolved ? take(resolved) : head;
     currentKeys.set(principal, signing.currentKey);
     histories.set(principal, signing.rotations);
     if (!ownerChain) heads[principal] = head.rotations.at(-1)?.seq ?? 0;
@@ -138,5 +145,14 @@ export function statementGraph(accounts, contextFor, now, graph) {
   if (retainedRows.length > 1024) throw Error('graph-capacity');
   const snapshot = {completeThrough: now, history, rows};
   if (Buffer.byteLength(JSON.stringify(snapshot)) > 4*1024*1024) throw Error('graph-capacity');
+  if (resolution) {
+    const matches = [...currentKeys].filter(([, key]) => key === resolution.key);
+    if (matches.length !== 1) return {principal: null};
+    const [[principal]] = matches;
+    const before = resolution.floors[principal] ?? null;
+    const next = advanceOwnerChainFloor(before, principal, histories.get(principal),
+      before ? {...ownerContext, ...before} : ownerContext);
+    return next.ok ? {principal, next: next.value} : {conflict: true};
+  }
   return ownerChain ? {snapshot, heads, retainedRows} : {snapshot, heads};
 }

@@ -93,35 +93,39 @@ class PostgresForumOwnerChainFloors:
         with self.store._transaction(write=False, before_commit=cancel) as db:
             cancel()
             rows, principal_limit = self._read(db, scope, [principal for principal, _, _ in changes])
-            pending = []
-            new_principals = 0
-            for principal, expected, next_floor in changes:
-                current = rows.get(principal)
-                if current != expected or (current is not None and
-                                           (next_floor is None or not current.allows(next_floor))):
-                    raise HistoryConflict("owner-chain floor changed")
-                if current != next_floor:
-                    new_principals += current is None
-                    pending.append((scope, principal, next_floor.min_seq, next_floor.head_seq, next_floor.head_id))
-            if not pending:
-                return
-            if new_principals:
-                counts = [
-                    db.execute(f"SELECT count(*) FROM {prefix}forum_owner_chain_floors WHERE scope=?", (scope,))
-                    .scalar_one()
-                    for prefix, _ in _SCHEMA_SCOPES
-                ]
-                if counts[0] != counts[1]:
-                    raise StoreRejected()
-                if counts[0] + new_principals > principal_limit:
-                    raise AdmissionRejected("owner-chain floor capacity")
-            for prefix, _ in _SCHEMA_SCOPES:
-                db.executemany(
-                    f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
-                    "VALUES (?,?,?,?,?) ON CONFLICT (scope, principal) DO UPDATE "
-                    "SET min_seq=excluded.min_seq, head_seq=excluded.head_seq, head_id=excluded.head_id",
-                    pending,
-                )
+            self._advance(db, scope, changes, rows, principal_limit)
+
+    @staticmethod
+    def _advance(db, scope, changes, rows, principal_limit):
+        pending = []
+        new_principals = 0
+        for principal, expected, next_floor in changes:
+            current = rows.get(principal)
+            if current != expected or (current is not None and
+                                       (next_floor is None or not current.allows(next_floor))):
+                raise HistoryConflict("owner-chain floor changed")
+            if current != next_floor:
+                new_principals += current is None
+                pending.append((scope, principal, next_floor.min_seq, next_floor.head_seq, next_floor.head_id))
+        if not pending:
+            return
+        if new_principals:
+            counts = [
+                db.execute(f"SELECT count(*) FROM {prefix}forum_owner_chain_floors WHERE scope=?", (scope,))
+                .scalar_one()
+                for prefix, _ in _SCHEMA_SCOPES
+            ]
+            if counts[0] != counts[1]:
+                raise StoreRejected()
+            if counts[0] + new_principals > principal_limit:
+                raise AdmissionRejected("owner-chain floor capacity")
+        for prefix, _ in _SCHEMA_SCOPES:
+            db.executemany(
+                f"INSERT INTO {prefix}forum_owner_chain_floors (scope, principal, min_seq, head_seq, head_id) "
+                "VALUES (?,?,?,?,?) ON CONFLICT (scope, principal) DO UPDATE "
+                "SET min_seq=excluded.min_seq, head_seq=excluded.head_seq, head_id=excluded.head_id",
+                pending,
+            )
 
 
 def initialize_statement_owner_chain_floors(store, scope, exported_floors, *, expected_count):

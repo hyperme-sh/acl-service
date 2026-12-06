@@ -28,6 +28,7 @@ class BindingSettings:
     rotation_mode: str = 'witnessed'
     delegation_audience: str | None = None
     test_signup: tuple[str, Path] | None = None
+    owner_chain_resolve: bool = False
 
 
 def _unique(pairs):
@@ -61,6 +62,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
             raise ValueError('invalid binding')
         storage = set(row) - required - {
             'planePublicationOrigin', 'initializeEmptyFloor', 'rotationMode', 'delegationAudience', 'testSignup',
+            'ownerChainResolve',
         }
         if not required <= row.keys() or storage not in ({'historyFile', 'freshnessFile'}, {'postgresFile'}):
             raise ValueError('invalid binding')
@@ -80,6 +82,13 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
         rotation_mode = row.get('rotationMode', 'witnessed')
         if rotation_mode not in ('witnessed', 'owner-chain') or (rotation_mode == 'owner-chain' and postgres_file is None):
             raise ValueError('owner-chain mode requires a PostgreSQL binding')
+        owner_chain_resolve = row.get('ownerChainResolve', False)
+        if type(owner_chain_resolve) is not bool or (owner_chain_resolve and (
+                rotation_mode != 'owner-chain' or scope != 's3rch-forum-agent'
+                or re.fullmatch(r'apikey:[a-f0-9-]{36}', subject) is None
+                or str(UUID(subject.removeprefix('apikey:'))) != subject.removeprefix('apikey:')
+                or not UUID(subject.removeprefix('apikey:')).int)):
+            raise ValueError('owner-chain resolution requires a dedicated service binding')
         audience = row.get('delegationAudience')
         if 'delegationAudience' in row:
             if rotation_mode != 'owner-chain' or not isinstance(audience, str) or len(audience) > 2048:
@@ -119,7 +128,7 @@ def parse_settings(data: bytes) -> tuple[BindingSettings, ...]:
             from acl_service.infrastructure.forum_commit import plane_publication_origin
             publication_origin = plane_publication_origin(row['planePublicationOrigin'])
         result.append(BindingSettings(tenant, subject, scope, history, freshness, publication_origin, postgres_file,
-                                      initialize_empty, rotation_mode, audience, test_signup))
+                                      initialize_empty, rotation_mode, audience, test_signup, owner_chain_resolve))
     return tuple(result)
 
 
@@ -273,7 +282,8 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 test_signup=_test_signup_witness(*binding.test_signup) if binding.test_signup else None,
                 owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
                 if binding.postgres_file is not None else None,
-                owner_chain_snapshot=binding.rotation_mode == 'owner-chain')
+                owner_chain_snapshot=binding.rotation_mode == 'owner-chain',
+                owner_chain_resolve=binding.owner_chain_resolve)
         return result
     except Exception:
         for key, source in sources.items():

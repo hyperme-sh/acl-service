@@ -1,6 +1,7 @@
 """Authenticated transport for explicitly provisioned signed graph sources."""
 import asyncio
 import json
+import re
 import threading
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Protocol
@@ -29,6 +30,9 @@ class Source(Protocol):
         """Read the current protected statement snapshot and its append fence."""
 
     def append(self, scope, at, fence, rows, cancel): ...
+    def resolve_owner_chain(self, scope, at, key, floors, cancel):
+        """Resolve the signing key and advance its owner-chain floor."""
+
     def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None) -> bool:
         """Enroll a wallet-backed actor in the selected TEST scope."""
 
@@ -53,6 +57,7 @@ class StatementBinding:
     delegation_source: Source | None = None
     test_signup: Callable[[dict, str, str, int], str] | None = None
     owner_chain_snapshot: bool = False
+    owner_chain_resolve: bool = False
 
 NATIVE_VAULT_SCOPE = "s3rch-native-vault"
 NATIVE_VAULT_READ = "acl:vault:statements:read"
@@ -109,6 +114,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     floor_advance = namespace == "statement" and operation in ("owner-chain-floor-advance", "owner-chain-floors-advance")
     floor_batch = (floor_read or floor_advance) and operation.startswith("owner-chain-floors-")
     floor_operation = floor_read or floor_advance
+    owner_resolution = namespace == "statement" and operation == "owner-chain-resolve"
     test_signup = namespace == "statement" and operation == "test-signup"
     signup_actor = namespace == "statement" and operation == "test-signup-actor"
     run_owner = run_expires = None
@@ -124,18 +130,22 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     test_squad = namespace == "statement" and operation == "test-squad-retirement"
     test_controller = namespace == "statement" and operation == "test-squad-controller"
     test_fixture = test_signup or signup_actor or test_squad or test_controller
-    if operation not in ("snapshot", "append") and not (publication or floor_operation or test_fixture):
+    if operation not in ("snapshot", "append") and not (publication or floor_operation or test_fixture or owner_resolution):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
     if test_fixture:
         if not binding.test_signup:
             raise HTTPException(403, "No TEST signup binding")
         permission = "acl:statements:test-signup"
+    if owner_resolution:
+        if not binding.owner_chain_resolve:
+            raise HTTPException(403, "No owner-chain resolution binding")
+        permission = "acl:statements:resolve-owner-chain"
     vault_reader = (namespace == "statement" and scope == NATIVE_VAULT_SCOPE
                     and operation == "snapshot" and NATIVE_VAULT_READ in user.scopes)
     if permission not in user.scopes and not vault_reader:
         raise HTTPException(403, "Statement scope required")
-    if floor_operation and binding.owner_chain_floors is None:
+    if (floor_operation or owner_resolution) and binding.owner_chain_floors is None:
         raise HTTPException(503, "Owner-chain floor unavailable")
     if not request.app.state.rate_limiter.allow(tenant, user.sub): raise HTTPException(429, "Rate limit exceeded")
     slots = getattr(request.app.state, namespace + "_slots")
@@ -155,7 +165,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 limit = 192 * 1024 if floor_batch else 2048
             elif test_fixture:
                 limit = 4096
-            elif publication:
+            elif publication or owner_resolution:
                 limit = 2048
             else:
                 limit = 70000
@@ -166,6 +176,12 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
                 if floor_operation:
                     payload = _floor_request(body, advance=floor_advance, batch=floor_batch)
+                elif owner_resolution:
+                    if (type(body) is not dict or set(body) != {"evaluatedAt", "key"}
+                            or type(body["evaluatedAt"]) is not int or not 0 <= body["evaluatedAt"] <= 2**53 - 1
+                            or type(body["key"]) is not str or
+                            re.fullmatch(r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}", body["key"]) is None):
+                        raise ValueError()
                 elif publication:
                     body = parse_publication(body)
                 elif signup_actor:
@@ -200,6 +216,11 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 work = asyncio.create_task(asyncio.to_thread(binding.owner_chain_floors.advance, scope, payload, guard))
                 await asyncio.shield(work)
                 result = {"ok": True}
+            elif owner_resolution:
+                work = asyncio.create_task(asyncio.to_thread(
+                    binding.source.resolve_owner_chain, scope, body["evaluatedAt"], body["key"],
+                    binding.owner_chain_floors, guard))
+                result = await asyncio.shield(work)
             elif operation == "snapshot":
                 options = {"owner_chain": True} if binding.owner_chain_snapshot else {}
                 work = asyncio.create_task(asyncio.to_thread(
@@ -226,7 +247,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
             raise HTTPException(503, "Forum publication authority unavailable") from exc
         if test_fixture:
             raise HTTPException(503, "TEST signup source unavailable") from exc
-        if not floor_operation:
+        if not (floor_operation or owner_resolution):
             raise
         raise HTTPException(503, "Owner-chain floor unavailable") from exc
     except TimeoutError as exc: raise HTTPException(503, "Statement source timed out") from exc

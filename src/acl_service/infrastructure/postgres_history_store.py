@@ -174,8 +174,7 @@ class PostgresHistoryStore(RelationalHistoryStore):
                 digest = authority_digest(db)
                 if db.execute('SELECT digest FROM freshness.authority_checkpoint WHERE id=1').fetchone() != (digest,):
                     raise StoreRejected()
-                if read_snapshot:
-                    db.authority_revision = digest
+                db.authority_revision = digest
                 yield db
                 if write:
                     updated = db.execute('UPDATE freshness.authority_checkpoint SET digest=? WHERE id=1', (authority_digest(db),))

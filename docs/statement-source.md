@@ -75,6 +75,18 @@ evaluation second is still checked through commit. The returned fence
 continues to bind the statement scope and verified identity digest, which an
 append rechecks under the source write lock.
 
+TEST s3r.ch exchanges use `POST .../owner-chain-resolve` with
+`{"evaluatedAt": <integer>, "key": "<SEA signing public key>"}`. Only the
+sealed s3r.ch service binding with `ownerChainResolve: true` and
+`acl:statements:resolve-owner-chain` can call it. ACL reads the signed
+history and both floor copies under the same source lock, resolves a unique
+current key, applies the monotonic compare-and-set, and reads both copies
+back before commit. The exact evaluation second and protected authority
+digest still fence the transaction. A stale floor or elapsed evaluation is
+409. A successful match returns `evaluatedAt`, `principal`, `fence`,
+`before`, and `floor`. An unmatched key returns a null principal with no
+floor change. ACL issues no human session.
+
 HTTP input is bounded to 70,000 bytes and two concurrent backend operations.
 Timeouts retain capacity until the backend thread stops. Each source append is
 at most 65 rows/64 KiB; retained rows are bounded to 1,024 and snapshots to 4 MiB.

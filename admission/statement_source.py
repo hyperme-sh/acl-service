@@ -141,7 +141,7 @@ class StatementSource:
         db.execute("UPDATE statement_scopes SET revision=?,nonce=?,document=? WHERE scope=?", (*row, scope))
         self._checkpoint(db, scope, row, write=True)
 
-    def _verify(self, accounts, doc, at, candidates, statement_only, update=None):
+    def _verify(self, accounts, doc, at, candidates, statement_only, update=None, *, owner_resolution=None):
         principal = next(iter(accounts))
         account = accounts[principal]
         verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
@@ -150,7 +150,8 @@ class StatementSource:
             entries=[_record(row) for row in account.entries], peers=_peer_inputs(principal, accounts),
             graph={"forum": doc["forum"], "rows": doc["rows"], "candidates": candidates,
                    "rotationMode": doc.get("rotationMode", "witnessed"),
-                   "statementOnly": statement_only, **({"forumUpdate": update} if update is not None else {})}))
+                   "statementOnly": statement_only, **({"forumUpdate": update} if update is not None else {}),
+                   **({"ownerResolution": owner_resolution} if owner_resolution is not None else {})}))
 
     @staticmethod
     def _digest(revision, nonce, document):
@@ -244,6 +245,46 @@ class StatementSource:
                 self._observe_permanent_floors(db, doc, result["heads"])
                 fence = self._fence(db, scope, row, at)
             return {"snapshot": result["snapshot"], "fence": fence}
+
+    def resolve_owner_chain(self, scope, at, key, floors, cancel):
+        """Resolve the current signer and commit its verified monotonic floor."""
+        from acl_service.infrastructure.forum_owner_chain_floor import OwnerChainFloor
+
+        def guard():
+            self._guard(at, cancel)
+
+        guard()
+        if not self.production_ready or floors.store is not self.store:
+            raise AdmissionRejected("protected owner-chain source required")
+        with self.store._transaction(write=False, before_commit=guard) as db:
+            guard()
+            row, doc = self._load(db, scope, at)
+            if doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("statement rotation mode differs")
+            accounts = self._scope_accounts(db, doc)
+            held, limit = floors._read(db, scope, list(accounts))
+            result = self._verify(accounts, doc, at, [], False, owner_resolution={
+                "key": key, "floors": {principal: floor.to_json() for principal, floor in held.items()},
+            })
+            guard()
+            if result == {"conflict": True}:
+                raise HistoryConflict("owner-chain floor or history changed")
+            if result == {"principal": None}:
+                return {"evaluatedAt": at, "principal": None}
+            principal = result["principal"]
+            if principal not in accounts or set(result) != {"principal", "next"}:
+                raise AdmissionRejected("invalid owner-chain verifier response")
+            before = held.get(principal)
+            next_floor = OwnerChainFloor.parse(result["next"]) if result["next"] is not None else None
+            floors._advance(db, scope, [(principal, before, next_floor)], held, limit)
+            readback, _ = floors._read(db, scope, [principal])
+            after = readback.get(principal)
+            if after != next_floor:
+                raise HistoryConflict("owner-chain floor readback changed")
+            return {"evaluatedAt": at, "principal": principal,
+                    "fence": self._fence(db, scope, row, at, verified_authority=db.authority_revision),
+                    "before": before.to_json() if before is not None else None,
+                    "floor": after.to_json() if after is not None else None}
 
     def initialize_owner_chain(self, scope, forum, policy, policy_until, rows, *, exclusive_grant, create):
         """Seed the initial owner-chain records under the operator's source lock."""
