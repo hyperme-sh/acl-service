@@ -2,9 +2,11 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import zipfile
@@ -54,27 +56,46 @@ def metadata(run, artifact, jobs, run_id, artifact_id, revision):
                 and matches[0]['conclusion'] == 'success', f'Missing successful {name} job')
 
 
+def _copy_verified_zip(archive, snapshot, artifact):
+    expected_size = artifact['size_in_bytes']
+    remaining = expected_size
+    digest = hashlib.sha256()
+    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode), 'Downloaded archive must be a regular file')
+        require(info.st_size == expected_size, 'Downloaded archive size mismatch')
+        while chunk := source.read(min(1024 * 1024, remaining + 1)):
+            remaining -= len(chunk)
+            require(remaining >= 0, 'Downloaded archive size mismatch')
+            digest.update(chunk)
+            snapshot.write(chunk)
+    require(remaining == 0, 'Downloaded archive size mismatch')
+    actual_digest = 'sha256:' + digest.hexdigest()
+    require(actual_digest == artifact['digest'], 'Downloaded artifact digest mismatch')
+    snapshot.seek(0)
+    return actual_digest
+
+
 def stage(archive, output, run, artifact, jobs, run_id, artifact_id, revision):
     metadata(run, artifact, jobs, run_id, artifact_id, revision)
     archive, output = Path(archive), Path(output)
     require(not output.exists(), 'Output directory already exists')
-    require(archive.stat().st_size == artifact['size_in_bytes'], 'Downloaded archive size mismatch')
-    with archive.open('rb') as source:
-        digest = 'sha256:' + hashlib.file_digest(source, 'sha256').hexdigest()
-    require(digest == artifact['digest'], 'Downloaded artifact digest mismatch')
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.acl-runtime-') as temporary:
         root = Path(temporary) / 'verified'
         root.mkdir()
-        with zipfile.ZipFile(archive) as saved:
-            members = saved.infolist()
-            require(len(members) == 2 and {m.filename for m in members}
-                    == {'runtime.docker.tar', 'runtime-provenance.json'}, 'Unexpected artifact members')
-            for member in members:
-                require((member.external_attr >> 16) & 0o170000 in (0, 0o100000), 'Non-regular artifact member')
-                limit = MAX_ARCHIVE if member.filename == 'runtime.docker.tar' else 1024 * 1024
-                require(0 < member.file_size <= limit, 'Expanded artifact member exceeds limit')
-                with saved.open(member) as source, (root / member.filename).open('xb') as target:
-                    shutil.copyfileobj(source, target, length=1024 * 1024)
+        with tempfile.TemporaryFile(dir=temporary) as snapshot:
+            digest = _copy_verified_zip(archive, snapshot, artifact)
+            with zipfile.ZipFile(snapshot) as saved:
+                members = saved.infolist()
+                require(len(members) == 2 and {m.filename for m in members}
+                        == {'runtime.docker.tar', 'runtime-provenance.json'}, 'Unexpected artifact members')
+                for member in members:
+                    require((member.external_attr >> 16) & 0o170000 in (0, 0o100000), 'Non-regular artifact member')
+                    limit = MAX_ARCHIVE if member.filename == 'runtime.docker.tar' else 1024 * 1024
+                    require(0 < member.file_size <= limit, 'Expanded artifact member exceeds limit')
+                    with saved.open(member) as source, (root / member.filename).open('xb') as target:
+                        shutil.copyfileobj(source, target, length=1024 * 1024)
         receipt_path = root / 'runtime-provenance.json'
         receipt = json.loads(receipt_path.read_text())
         # Only after the whole archive matches GitHub's digest is this receipt

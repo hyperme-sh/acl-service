@@ -104,6 +104,29 @@ def test_changed_download_fails_before_staging(qualified, tmp_path):
         stage(qualified, tmp_path / 'prepared')
 
 
+def test_zip_parser_uses_the_verified_snapshot(qualified, tmp_path, monkeypatch):
+    expected = qualified[0].read_bytes()
+    open_zip = zipfile.ZipFile
+
+    def open_snapshot(snapshot):
+        assert snapshot.read() == expected
+        snapshot.seek(0)
+        return open_zip(snapshot)
+
+    monkeypatch.setattr(prepare.zipfile, 'ZipFile', open_snapshot)
+    result = stage(qualified, tmp_path / 'prepared')
+    assert result['artifact_digest'] == qualified[2]['digest']
+
+
+def test_archive_must_be_a_regular_file(qualified, tmp_path):
+    archive, run, artifact, jobs = qualified
+    alias = tmp_path / 'linked.zip'
+    alias.symlink_to(archive)
+    with pytest.raises(OSError):
+        stage((alias, run, artifact, jobs), tmp_path / 'prepared')
+    assert not (tmp_path / 'prepared').exists()
+
+
 @pytest.mark.parametrize('kind', ['traversal', 'symlink', 'receipt-run'])
 def test_invalid_authenticated_payload_does_not_escape_staging(qualified, tmp_path, kind):
     path, _, artifact, _ = qualified
