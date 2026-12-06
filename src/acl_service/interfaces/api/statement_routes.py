@@ -25,7 +25,9 @@ router = APIRouter(prefix="/acl/sociacl/statements", tags=["SociACL"])
 class Source(Protocol):
     tenant: str
     production_ready: bool
-    def read(self, scope, at, cancel, *, owner_chain=False): ...
+    def read(self, scope, at, cancel, *, owner_chain=False):
+        """Read the current protected statement snapshot and its append fence."""
+
     def append(self, scope, at, fence, rows, cancel): ...
     def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None) -> bool:
         """Enroll a wallet-backed actor in the selected TEST scope."""
