@@ -97,6 +97,32 @@ def test_independent_ciphertext_head_survives_ledger_restore(tmp_path, kind):
         writer.write_verified_ciphertext("a", kind, b"replay", generation=0, head=0, authority_revision=revision)
 
 
+def test_initializer_requires_a_real_output_directory(tmp_path):
+    import hashlib
+    from acl_service.infrastructure.initialize_ciphertext_freshness import initialize
+
+    snapshot = tmp_path / "snapshot"
+    SqliteHistoryStore(snapshot).enroll("account", b"genesis")
+    expected = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(destination, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        initialize(snapshot, expected, alias / "freshness")
+    assert list(destination.iterdir()) == []
+
+    output = destination / "freshness"
+    initialize(snapshot, expected, output)
+    assert output.stat().st_mode & 0o777 == 0o600
+    original = output.read_bytes()
+    with pytest.raises(FileExistsError):
+        initialize(snapshot, expected, output)
+    assert output.read_bytes() == original
+    assert list(destination.iterdir()) == [output]
+
+
 def test_authority_checkpoint_rejects_rollback_and_peer_divergence(tmp_path):
     import hashlib
     import shutil
