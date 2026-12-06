@@ -108,6 +108,7 @@ def test_postgres_binding_uses_its_protected_source_for_owner_chain_floors(confi
     binding = bindings[(UUID(TENANT), 'service', 'forum')]
     assert scope_checks == [('forum', {'forum': None, 'rotation_mode': 'owner-chain'})]
     assert binding.owner_chain_floors.store is store
+    assert binding.owner_chain_snapshot is True
 
 
 def test_plane_publication_reuses_the_owner_chain_binding(configured, monkeypatch):

@@ -62,22 +62,24 @@ class PostgresForumOwnerChainFloors:
 
     @staticmethod
     def _read(db, scope, principals):
-        limits = db.execute(
-            "SELECT local_scope.principal_limit, checkpoint_scope.principal_limit "
-            "FROM forum_owner_chain_floor_scopes local_scope "
-            "JOIN freshness.forum_owner_chain_floor_scopes checkpoint_scope USING (scope) WHERE scope=?",
-            (scope,),
-        ).fetchone()
-        if limits is None or limits[0] != limits[1]:
+        query = """
+            SELECT {side}, s.principal_limit, f.principal, f.min_seq, f.head_seq, f.head_id
+            FROM {schema}forum_owner_chain_floor_scopes s
+            LEFT JOIN {schema}forum_owner_chain_floors f ON f.scope=s.scope AND f.principal=ANY(?)
+            WHERE s.scope=?
+        """
+        limits = [None, None]
+        floors = [{}, {}]
+        for side, limit, principal, min_seq, head_seq, head_id in db.execute(
+            query.format(side=0, schema="") + " UNION ALL " + query.format(side=1, schema="freshness."),
+            (principals, scope, principals, scope),
+        ):
+            limits[side] = limit
+            if principal is not None:
+                floors[side][principal] = OwnerChainFloor(min_seq, head_seq, head_id)
+        if limits[0] is None or limits[0] != limits[1] or floors[0] != floors[1]:
             raise StoreRejected()
-        query = ("SELECT principal, min_seq, head_seq, head_id FROM {}forum_owner_chain_floors "
-                 "WHERE scope=? AND principal=ANY(?)")
-        rows = dict((row[0], OwnerChainFloor(*row[1:])) for row in db.execute(query.format(""), (scope, principals)))
-        checkpoint = dict((row[0], OwnerChainFloor(*row[1:]))
-                          for row in db.execute(query.format("freshness."), (scope, principals)))
-        if rows != checkpoint:
-            raise StoreRejected()
-        return rows, limits[0]
+        return floors[0], limits[0]
 
     def read(self, scope, principals, cancel):
         with self.store._transaction(write=False, read_snapshot=True, before_commit=cancel) as db:

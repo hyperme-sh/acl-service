@@ -81,7 +81,7 @@ async def test_authenticated_owner_chain_snapshot_and_anchored_floor(migrated_sy
         app = FastAPI()
         app.include_router(router, prefix='/api/v1')
         app.state.statement_bindings = {(tenant, 'service', scope): StatementBinding(
-            scope, graph, owner_chain_floors=PostgresForumOwnerChainFloors(store))}
+            scope, graph, owner_chain_floors=PostgresForumOwnerChainFloors(store), owner_chain_snapshot=True)}
         app.state.statement_slots = asyncio.Semaphore(2)
         app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
         app.dependency_overrides[deps.require_matched_tenant] = lambda: tenant
@@ -91,6 +91,7 @@ async def test_authenticated_owner_chain_snapshot_and_anchored_floor(migrated_sy
             path = f'/api/v1/acl/sociacl/statements/{scope}'
             response = await client.post(path + '/snapshot', json={'evaluatedAt': now})
             assert response.status_code == 200
+            assert response.json()['fence'] == graph.read(scope, now)['fence']
             snapshot = response.json()['snapshot']
             assert snapshot['history']['accounts'][0]['rotations'] == [fixture['rows'][0]['record']]
             assert snapshot['rows'] == fixture['rows'][1:]

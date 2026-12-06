@@ -69,6 +69,12 @@ verified bearer and matching `X-Tenant-ID`. Snapshot requires
 `acl:statements:read`; append requires `acl:statements:write`. The dedicated
 service key must have those scopes as well as the explicit source binding.
 
+For a sealed PostgreSQL owner-chain binding, the snapshot reads the protected
+history and checkpoint in one read-only repeatable transaction. The
+evaluation second is still checked through commit. The returned fence
+continues to bind the statement scope and verified identity digest, which an
+append rechecks under the source write lock.
+
 HTTP input is bounded to 70,000 bytes and two concurrent backend operations.
 Timeouts retain capacity until the backend thread stops. Each source append is
 at most 65 rows/64 KiB; retained rows are bounded to 1,024 and snapshots to 4 MiB.

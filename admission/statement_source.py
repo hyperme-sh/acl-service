@@ -186,9 +186,10 @@ class StatementSource:
             if rotation_mode is not None and doc.get("rotationMode", "witnessed") != rotation_mode:
                 raise AdmissionRejected("statement rotation mode differs")
 
-    def _fence(self, db, scope, row, at):
+    def _fence(self, db, scope, row, at, *, verified_authority=None):
+        digest = authority_digest(db) if verified_authority is None else verified_authority
         message = encoded([self.tenant, scope, at, row[0], hashlib.sha256(row[2]).hexdigest(),
-                           authority_digest(db).hex()])
+                           digest.hex()])
         return hmac.new(row[1], message, hashlib.sha256).hexdigest()
 
     def provision(self, scope, forum, policy, policy_until, *, exclusive_grant, rotation_mode="witnessed"):
@@ -225,14 +226,24 @@ class StatementSource:
                     raise AdmissionRejected("scope checkpoint already exists")
                 self._checkpoint(db, scope, row, write=True)
 
-    def read(self, scope, at, cancel=lambda: None):
+    def read(self, scope, at, cancel=lambda: None, *, owner_chain=False):
         self._guard(at, cancel)
-        with self.store._transaction(write=True, before_commit=lambda: self._guard(at, cancel)) as db:
+        transaction = {"write": False, "read_snapshot": True} if owner_chain else {"write": True}
+        with self.store._transaction(**transaction, before_commit=lambda: self._guard(at, cancel)) as db:
             row, doc = self._load(db, scope, at)
+            if owner_chain and doc.get("rotationMode") != "owner-chain":
+                raise AdmissionRejected("statement rotation mode differs")
             result = self.verifier(self._scope_accounts(db, doc), doc, at, [], False)
             self._guard(at, cancel)
-            self._observe_permanent_floors(db, doc, result["heads"])
-            return {"snapshot": result["snapshot"], "fence": self._fence(db, scope, row, at)}
+            if owner_chain:
+                # Owner-chain floors are advanced through their separate CAS.
+                if result["heads"]:
+                    raise AdmissionRejected("unexpected witnessed head")
+                fence = self._fence(db, scope, row, at, verified_authority=db.authority_revision)
+            else:
+                self._observe_permanent_floors(db, doc, result["heads"])
+                fence = self._fence(db, scope, row, at)
+            return {"snapshot": result["snapshot"], "fence": fence}
 
     def initialize_owner_chain(self, scope, forum, policy, policy_until, rows, *, exclusive_grant, create):
         """Seed the initial owner-chain records under the operator's source lock."""
