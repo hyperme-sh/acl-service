@@ -22,16 +22,17 @@ to select that source for deployment or a permanent artifact-retention promise.
 Use Python 3.11 or later and an authenticated GitHub CLI with read access to the
 private repository and Actions artifacts. Select an exact successful main-push
 run, artifact ID and full source SHA explicitly; no latest-release lookup occurs.
-Run from the trusted ACL checkout containing the verifier, never from files
-extracted from the artifact.
+Run the verifier from the trusted ACL checkout or use its absolute script path
+from a private working directory you control.
 
 ```sh
 python3 scripts/prepare_runtime_artifact.py \
   --run-id RUN_ID --artifact-id ARTIFACT_ID --revision FULL_SOURCE_SHA \
-  --output /tmp/acl-prepared-runtime
+  --output acl-prepared-runtime
 ```
 
-The output directory must not exist and its parent must exist. To reuse a ZIP
+Choose a new output directory under the current working directory. Its parent
+must exist and resolve inside that working directory. To reuse a ZIP
 already downloaded from Actions, add `--archive-zip /path/to/artifact.zip`; this
 still checks it against live GitHub metadata and the API digest.
 
