@@ -13,7 +13,8 @@ from test_runtime_artifact import archive, REVISION
 
 
 @pytest.fixture
-def qualified(tmp_path):
+def qualified(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     tar, image_id = archive(tmp_path)
     receipt = recorder.record(tar, image_id, REVISION, 123, 1)
     path = tmp_path / 'artifact.zip'
@@ -49,6 +50,39 @@ def test_stages_only_verified_files_with_preparation_receipt(qualified, tmp_path
     assert {p.name for p in output.iterdir()} == {'runtime.docker.tar', 'runtime-provenance.json', 'preparation.json'}
     with pytest.raises(ValueError, match='already exists'):
         stage(qualified, output)
+
+
+def test_stages_to_a_relative_path_inside_the_workspace(qualified, tmp_path):
+    (tmp_path / 'staging').mkdir()
+    stage(qualified, Path('staging/prepared'))
+    assert (tmp_path / 'staging/prepared/preparation.json').is_file()
+
+
+@pytest.mark.parametrize('kind', ['absolute', 'parent', 'linked-parent'])
+def test_output_must_stay_inside_the_workspace(qualified, tmp_path, monkeypatch, kind):
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    outside = tmp_path / 'workspace-other'
+    outside.mkdir()
+    (workspace / 'link').symlink_to(outside, target_is_directory=True)
+    monkeypatch.chdir(workspace)
+    output = {'absolute': outside / 'prepared',
+              'parent': Path('../workspace-other/prepared'),
+              'linked-parent': Path('link/prepared')}[kind]
+
+    with pytest.raises(ValueError, match='inside the staging workspace'):
+        stage(qualified, output)
+    assert not list(outside.iterdir())
+
+
+def test_output_refuses_an_existing_dangling_symlink(qualified, tmp_path):
+    output = tmp_path / 'prepared'
+    output.symlink_to(tmp_path / 'missing', target_is_directory=True)
+
+    with pytest.raises(ValueError, match='already exists'):
+        stage(qualified, output)
+    assert output.is_symlink()
+    assert not (tmp_path / 'missing').exists()
 
 
 @pytest.mark.parametrize('field,value', [('head_sha', 'b' * 40), ('event', 'workflow_dispatch'),

@@ -79,13 +79,20 @@ def _copy_verified_zip(archive, snapshot, artifact):
 
 def stage(archive, output, run, artifact, jobs, run_id, artifact_id, revision):
     metadata(run, artifact, jobs, run_id, artifact_id, revision)
-    archive, output = Path(archive), Path(output)
-    require(not output.exists(), 'Output directory already exists')
+    workspace = Path.cwd()
+    output = Path(output)
+    if not output.name or '..' in output.parts:
+        raise ValueError('Output directory must stay inside the staging workspace')
+    parent = (workspace / output).parent.resolve(strict=True)
+    if not parent.is_relative_to(workspace):
+        raise ValueError('Output directory must stay inside the staging workspace')
+    output = parent / output.name
+    require(not output.is_symlink() and not output.exists(), 'Output directory already exists')
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.acl-runtime-') as temporary:
         root = Path(temporary) / 'verified'
         root.mkdir()
         with tempfile.TemporaryFile(dir=temporary) as snapshot:
-            digest = _copy_verified_zip(archive, snapshot, artifact)
+            digest = _copy_verified_zip(Path(archive), snapshot, artifact)
             with zipfile.ZipFile(snapshot) as saved:
                 members = saved.infolist()
                 require(len(members) == 2 and {m.filename for m in members}
@@ -120,7 +127,8 @@ def main():
     parser.add_argument('--run-id', type=int, required=True)
     parser.add_argument('--artifact-id', type=int, required=True)
     parser.add_argument('--revision', required=True)
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True,
+                        help='New directory inside the current working directory')
     parser.add_argument('--archive-zip', type=Path, help='Reuse a download; still verify it against live GitHub metadata')
     args = parser.parse_args()
     require(args.run_id > 0 and args.artifact_id > 0, 'Positive run and artifact IDs required')
