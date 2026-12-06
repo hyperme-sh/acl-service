@@ -1,6 +1,6 @@
 """Inspect every retained layer without executing it."""
 import argparse
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -31,7 +31,8 @@ def inspection_parent(workspace, workspace_fd, value):
         raise ValueError('Inspection paths must stay inside the working directory')
     directory = os.dup(workspace_fd)
     try:
-        for component in path.parts[:-1]:
+        for part in path.parts[:-1]:
+            component = os.path.basename(part)
             try:
                 child = os.open(component, DIRECTORY_FLAGS, dir_fd=directory)
             except OSError as error:
@@ -54,28 +55,36 @@ def require_new_destination(directory, name):
 
 def unpack_image(archive, destination, *, enforce_user=True):
     workspace = Path.cwd()
-    with ExitStack() as stack:
-        workspace_fd = os.open('.', DIRECTORY_FLAGS)
-        stack.callback(os.close, workspace_fd)
+    workspace_fd = os.open('.', DIRECTORY_FLAGS)
+    try:
         require_private_directory(workspace_fd)
-        archive_dir, archive_name = stack.enter_context(inspection_parent(workspace, workspace_fd, archive))
-        output_dir, output_name = stack.enter_context(inspection_parent(workspace, workspace_fd, destination))
-        require_new_destination(output_dir, output_name)
-        fd = os.open(archive_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=archive_dir)
-        source = stack.enter_context(os.fdopen(fd, 'rb'))
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise ValueError('Image archive must be a regular file')
-        # Stage relative to the private working directory held by this process.
-        staging = f'.image-inspection-{uuid.uuid4().hex}'
-        os.mkdir(staging, mode=0o700, dir_fd=workspace_fd)
-        try:
-            result = _inspect(source, Path(staging), enforce_user)
+        with (
+            inspection_parent(workspace, workspace_fd, archive) as (archive_dir, archive_name),
+            inspection_parent(workspace, workspace_fd, destination) as (output_dir, output_name),
+        ):
             require_new_destination(output_dir, output_name)
-            os.rename(staging, output_name, src_dir_fd=workspace_fd, dst_dir_fd=output_dir)
-            return result
-        finally:
-            with suppress(FileNotFoundError):
-                shutil.rmtree(staging, dir_fd=workspace_fd)
+            fd = os.open(archive_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=archive_dir)
+            with os.fdopen(fd, 'rb') as source:
+                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                    raise ValueError('Image archive must be a regular file')
+                return stage_inspection(source, workspace_fd, output_dir, output_name, enforce_user)
+    finally:
+        os.close(workspace_fd)
+
+
+def stage_inspection(source, workspace_fd, output_dir, output_name, enforce_user):
+    # Stage relative to the private working directory held by this process.
+    staging = f'.image-inspection-{uuid.uuid4().hex}'
+    os.mkdir(staging, mode=0o700, dir_fd=workspace_fd)
+    try:
+        result = _inspect(source, Path(staging), enforce_user)
+        require_new_destination(output_dir, output_name)
+        os.rename(staging, output_name, src_dir_fd=workspace_fd, dst_dir_fd=output_dir)
+        return result
+    except BaseException:
+        with suppress(FileNotFoundError):
+            shutil.rmtree(staging, dir_fd=workspace_fd)
+        raise
 
 
 def _inspect(archive, destination, enforce_user):
