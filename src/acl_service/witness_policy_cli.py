@@ -2,19 +2,19 @@
 import argparse
 import json
 import os
-from pathlib import Path
 
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from sqlalchemy import create_engine
 
 from acl_service.infrastructure.witness_policy_repo import PostgresWitnessPolicyReader, PostgresWitnessPolicyWriter
 from acl_service.infrastructure.db_url import sync_database_url
+from acl_service.infrastructure.regular_input import open_regular_input
 from acl_service.infrastructure.witness_policy_export import export_signed_policy
 from acl_service.infrastructure.witness_policy_ingest import MAX_POLICY_BYTES, install_signed_policy, verify_policy
 
 
 def _read(path, limit):
-    with Path(path).open("rb") as stream:
+    with open_regular_input(path) as stream:
         value = stream.read(limit + 1)
     if len(value) > limit:
         raise ValueError("oversized input")
