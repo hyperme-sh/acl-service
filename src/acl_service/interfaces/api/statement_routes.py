@@ -25,7 +25,9 @@ router = APIRouter(prefix="/acl/sociacl/statements", tags=["SociACL"])
 class Source(Protocol):
     tenant: str
     production_ready: bool
-    def read(self, scope, at, cancel): ...
+    def read(self, scope, at, cancel, *, owner_chain=False):
+        """Read the current protected statement snapshot and its append fence."""
+
     def append(self, scope, at, fence, rows, cancel): ...
     def enroll_test_signup(self, scope, body, witness, cancel, *, run_owner=None, run_expires=None) -> bool:
         """Enroll a wallet-backed actor in the selected TEST scope."""
@@ -50,6 +52,7 @@ class StatementBinding:
     owner_chain_floors: PostgresForumOwnerChainFloors | None = None
     delegation_source: Source | None = None
     test_signup: Callable[[dict, str, str, int], str] | None = None
+    owner_chain_snapshot: bool = False
 
 NATIVE_VAULT_SCOPE = "s3rch-native-vault"
 NATIVE_VAULT_READ = "acl:vault:statements:read"
@@ -198,7 +201,9 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 await asyncio.shield(work)
                 result = {"ok": True}
             elif operation == "snapshot":
-                work = asyncio.create_task(asyncio.to_thread(binding.source.read, scope, body["evaluatedAt"], guard))
+                options = {"owner_chain": True} if binding.owner_chain_snapshot else {}
+                work = asyncio.create_task(asyncio.to_thread(
+                    binding.source.read, scope, body["evaluatedAt"], guard, **options))
                 result = await asyncio.shield(work)
             elif publication:
                 authorize = binding.delegation_source.authorize_publication

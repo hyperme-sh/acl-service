@@ -24,6 +24,7 @@ class _Connection:
     def __init__(self, connection, history, checkpoint, *, origin=None):
         self.connection, self.history, self.checkpoint = connection, history, checkpoint
         self.origin = origin
+        self.authority_revision = None
 
     def execute(self, statement, parameters=()):
         from sqlalchemy import text
@@ -42,9 +43,8 @@ class _Connection:
 class PostgresHistoryStore(RelationalHistoryStore):
     """No DDL, enrollment, migration or checkpoint repair during construction.
 
-    Each transaction locks an existing source marker before reading either
-    scope. All source writers use this lock; stale fences remain application
-    conflicts. Missing markers or mismatched snapshots fail closed.
+    Writers lock the source markers before reading either scope. Read-only
+    snapshots validate the same markers in one repeatable view.
     """
     require_authority_checkpoint = True
     has_freshness = True
@@ -157,9 +157,11 @@ class PostgresHistoryStore(RelationalHistoryStore):
             with self.engine.begin() as connection:
                 if read_snapshot:
                     connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-                connection.exec_driver_sql("SET LOCAL lock_timeout = '1000ms'")
-                connection.exec_driver_sql("SET LOCAL statement_timeout = '3000ms'")
-                connection.exec_driver_sql(f'SET LOCAL search_path = "{self.history_schema}", pg_catalog')
+                connection.exec_driver_sql(
+                    "SELECT pg_catalog.set_config('lock_timeout', '1000ms', true), "
+                    "pg_catalog.set_config('statement_timeout', '3000ms', true), "
+                    f"""pg_catalog.set_config('search_path', '"{self.history_schema}", pg_catalog', true)"""
+                )
                 db = _Connection(connection, self.history_schema, self.checkpoint_schema, origin=self)
                 expected = (self.tenant, self.source, 2 if self.active_media_index else 1)
                 # A repeatable snapshot reads the markers, checkpoint and rows
@@ -169,8 +171,11 @@ class PostgresHistoryStore(RelationalHistoryStore):
                 checkpoint = db.execute('SELECT tenant,source,version FROM freshness.source_marker WHERE id=1' + lock).fetchone()
                 if marker != expected or checkpoint != expected:
                     raise StoreRejected()
-                if db.execute('SELECT digest FROM freshness.authority_checkpoint WHERE id=1').fetchone() != (authority_digest(db),):
+                digest = authority_digest(db)
+                if db.execute('SELECT digest FROM freshness.authority_checkpoint WHERE id=1').fetchone() != (digest,):
                     raise StoreRejected()
+                if read_snapshot:
+                    db.authority_revision = digest
                 yield db
                 if write:
                     updated = db.execute('UPDATE freshness.authority_checkpoint SET digest=? WHERE id=1', (authority_digest(db),))

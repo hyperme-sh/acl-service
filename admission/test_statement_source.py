@@ -4,7 +4,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 from statement_source import StatementSource
 from acl_service.infrastructure.authority_checkpoint import authority_digest
@@ -89,6 +89,34 @@ class StatementUnits(unittest.TestCase):
             self.source.read('forum', 100, cross_evaluation_second)
         with self.store._transaction(write=False) as db:
             self.assertIsNone(db.execute('SELECT head FROM history_head_floors').fetchone())
+
+    def test_owner_chain_snapshot_reuses_verified_fence_and_checks_commit_time(self):
+        row = (7, b'nonce', b'complete statement document')
+        doc = {"rotationMode": "owner-chain"}
+        digest = hashlib.sha256(b'protected authority').digest()
+        db = Mock(authority_revision=digest)
+        commit = Mock()
+
+        @contextmanager
+        def transaction(*, write, read_snapshot, before_commit):
+            self.assertFalse(write)
+            self.assertTrue(read_snapshot)
+            yield db
+            commit()
+            before_commit()
+
+        self.source.store = Mock(_transaction=transaction)
+        self.source._load = Mock(return_value=(row, doc))
+        self.source._scope_accounts = Mock(return_value={})
+        self.source.verifier = Mock(return_value={'snapshot': {'completeThrough': 100}, 'heads': {}})
+        with patch('statement_source.authority_digest', return_value=digest):
+            expected = self.source._fence(db, 'forum', row, 100)
+        self.assertEqual(self.source.read('forum', 100, owner_chain=True)['fence'], expected)
+        db.execute.assert_not_called()
+        commit.side_effect = lambda: setattr(self, 'now', 101)
+        with self.assertRaisesRegex(HistoryConflict, 'statement evaluation expired'):
+            self.source.read('forum', 100, owner_chain=True)
+        self.source.verifier.assert_called_with({}, doc, 100, [], False)
 
     def test_statement_scope_startup_is_read_only_and_checks_the_bound_forum(self):
         self.source.check_scope('forum', forum='forum-owner')

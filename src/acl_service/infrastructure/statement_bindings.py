@@ -272,7 +272,8 @@ def load_statement_bindings(environ=None, *, source_factory=None):
                 binding.scope, source, forum_publication=publication, delegation_source=delegation_source,
                 test_signup=_test_signup_witness(*binding.test_signup) if binding.test_signup else None,
                 owner_chain_floors=PostgresForumOwnerChainFloors(source.store)
-                if binding.postgres_file is not None else None)
+                if binding.postgres_file is not None else None,
+                owner_chain_snapshot=binding.rotation_mode == 'owner-chain')
         return result
     except Exception:
         for key, source in sources.items():
