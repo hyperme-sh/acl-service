@@ -17,7 +17,7 @@ if [[ -n "${RELEASE_CANDIDATE_DIR:-}" ]]; then
 else
   check_lock
   sync_environment
-  uv run --frozen pytest --junitxml="$scratch/source.xml"
+  uv run --no-sync pytest --junitxml="$scratch/source.xml"
   uv build --out-dir "$scratch/dist"
 fi
 # Validate the fresh candidate before running any source tests or installing code.
@@ -40,9 +40,9 @@ verify_declared_candidate
 check_lock
 sync_environment
 if [[ -n "${RELEASE_CANDIDATE_DIR:-}" ]]; then
-  uv run --frozen pytest --junitxml="$scratch/source.xml"
+  uv run --no-sync pytest --junitxml="$scratch/source.xml"
 fi
-uv run --frozen pytest -q tests_tools
+uv run --no-sync pytest -q tests_tools
 uv export --frozen --no-emit-project --format requirements-txt --output-file "$scratch/requirements.txt" >/dev/null
 uv venv --python 3.13 "$scratch/venv"
 uv pip sync --no-build --python "$scratch/venv/bin/python" "$scratch/requirements.txt"
@@ -52,14 +52,14 @@ cp -R tests_artifacts "$scratch/"
 cp -R tests uv.lock "$scratch/"
 (cd "$scratch" && "$scratch/venv/bin/python" -I -m pytest -c /dev/null -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests --junitxml="$scratch/wheel.xml")
 # Rebuild from the sdist; a checkout must not supply omitted package files.
-uv run --frozen python - "$scratch" <<'PY'
+uv run --no-sync python - "$scratch" <<'PY'
 import pathlib, sys, tarfile
 root = pathlib.Path(sys.argv[1])
 with tarfile.open(next((root / 'dist').glob('*.tar.gz'))) as archive:
     archive.extractall(root / 'sdist', filter='data')
 PY
 uv build --wheel "$scratch"/sdist/* --out-dir "$scratch/rebuilt"
-uv run --frozen python scripts/verify_wheel.py "$scratch/rebuilt"
+uv run --no-sync python scripts/verify_wheel.py "$scratch/rebuilt"
 python3 scripts/export_release_contract.py "$scratch"/rebuilt/*.whl --output "$scratch/rebuilt-contract"
 cmp "$scratch/contract/contract.json" "$scratch/rebuilt-contract/contract.json"
 uv pip install --no-config --python "$scratch/venv/bin/python" --no-deps --reinstall "$scratch"/rebuilt/*.whl
