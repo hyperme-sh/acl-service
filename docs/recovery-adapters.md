@@ -148,7 +148,9 @@ python -m acl_service.infrastructure.initialize_ciphertext_freshness \
   --output /freshness/ciphertext.sqlite
 ```
 
-Give the service write access to the freshness file and its journal directory.
+Select a new filename in an existing directory protected from other writers.
+The input and output paths must use real directories. Give the service write
+access to the freshness file and its journal directory after initialization.
 Construct the store with `freshness_path` pointing to that file. Both databases
 must support SQLite rollback journals and durable local filesystem locking.
 Recovery and wrap reads compare generation and payload digest. Writes repeat

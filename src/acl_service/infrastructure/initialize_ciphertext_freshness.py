@@ -4,15 +4,35 @@ from contextlib import closing
 import hashlib
 import os
 from pathlib import Path
+import secrets
+import shutil
 import sqlite3
 import tempfile
 
 from acl_service.infrastructure.authority_checkpoint import authority_digest
-from acl_service.infrastructure.regular_input import open_regular_input
+from acl_service.infrastructure.regular_input import open_operator_parent, open_regular_input
+
+
+def _publish_database(database: Path, directory: int, name: str):
+    staging = f".freshness-{secrets.token_hex(16)}"
+    fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as target, database.open("rb") as source:
+            shutil.copyfileobj(source, target)
+            target.flush()
+            os.fchmod(target.fileno(), 0o600)
+            os.fsync(target.fileno())
+        os.link(staging, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+    finally:
+        os.unlink(staging, dir_fd=directory)
+    os.fsync(directory)
 
 
 def initialize(snapshot: Path, expected: str, output: Path):
-    with tempfile.TemporaryDirectory(dir=output.parent) as directory:
+    with (
+        open_operator_parent(output) as (output_directory, output_name),
+        tempfile.TemporaryDirectory() as directory,
+    ):
         copy = Path(directory) / "snapshot"
         digest = hashlib.sha256()
         with open_regular_input(snapshot) as source, copy.open("xb") as target:
@@ -35,8 +55,7 @@ def initialize(snapshot: Path, expected: str, output: Path):
                     generation, payload = row if row is not None else (0, b"")
                     target.execute("INSERT INTO ciphertext_heads VALUES(?,?,?,?)",
                                    (principal, kind, generation, hashlib.sha256(payload).digest()))
-        new.chmod(0o600)
-        os.link(new, output)
+        _publish_database(new, output_directory, output_name)
 
 
 if __name__ == "__main__":
