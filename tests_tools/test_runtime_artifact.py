@@ -135,3 +135,37 @@ def test_receipt_cannot_replace_the_independently_expected_checksum(tmp_path):
     receipt.write_text(json.dumps(module.record(path, image_id, REVISION, 123, 2)))
     with pytest.raises(ValueError, match='Archive checksum differs'):
         module.verify(path, receipt, image_id, REVISION, 123, 2, trusted_digest)
+
+
+def test_metadata_and_digest_use_one_open_file(tmp_path, monkeypatch):
+    path, image_id = archive(tmp_path)
+    original_open = tarfile.open
+    original_digest = hashlib.file_digest
+    hashed = []
+    parsed = []
+
+    def digest(fileobj, algorithm):
+        hashed.append(fileobj)
+        return original_digest(fileobj, algorithm)
+
+    def parse_archive(*args, fileobj, **kwargs):
+        parsed.append(fileobj)
+        assert fileobj.tell() == 0
+        return original_open(*args, fileobj=fileobj, **kwargs)
+
+    monkeypatch.setattr(module.tarfile, 'open', parse_archive)
+    monkeypatch.setattr(module.hashlib, 'file_digest', digest)
+    result = module.record(path, image_id, REVISION, 123, 2)
+    assert len(hashed) == len(parsed) == 1
+    assert hashed[0] is parsed[0]
+    assert result['archive']['sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_output_preserves_an_existing_record(tmp_path):
+    output = tmp_path / 'runtime-provenance.json'
+    module._write_record(output, {'revision': REVISION})
+    original = output.read_bytes()
+    with pytest.raises(FileExistsError):
+        module._write_record(output, {'revision': 'b' * 40})
+    assert output.read_bytes() == original
+    assert output.stat().st_mode & 0o777 == 0o600
