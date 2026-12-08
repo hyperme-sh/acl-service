@@ -114,7 +114,7 @@ jobs:
             load_image "$previous_snapshot" "$previous_local"
           fi
           python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$candidate_local" \
-            "$previous_tag" "$previous_revision" "$previous_local" "$GITHUB_WORKSPACE/tagged-source"
+            "$previous_tag" "$previous_revision" "$previous_local"
 
           target="$repository:$VERSION"
           if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then

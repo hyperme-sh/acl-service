@@ -33,7 +33,7 @@ jobs:
       - name: Build candidate before running repository validators
         run: bash scripts/anonymous-command.sh uv build --out-dir "$RUNNER_TEMP/acl-candidate"
       - name: Verify the built candidate independently against the checked-out source
-        run: python3 scripts/verify_release_candidate.py "$RUNNER_TEMP"/acl-candidate/*.whl "$PWD"
+        run: python3 scripts/verify_release_candidate.py "$RUNNER_TEMP"/acl-candidate/*.whl
       - name: Check exact candidate without replacing it
         env:
           RELEASE_CANDIDATE_DIR: ${{ runner.temp }}/acl-candidate

@@ -23,7 +23,7 @@ fi
 # Validate the fresh candidate before running any source tests or installing code.
 distribution_hashes=$(cd "$scratch/dist" && sha256sum -- *.whl *.tar.gz)
 python3 scripts/verify_wheel.py "$scratch/dist"
-python3 scripts/verify_release_candidate.py "$scratch"/dist/*.whl "$PWD"
+python3 scripts/verify_release_candidate.py "$scratch"/dist/*.whl
 check_lock
 sync_environment
 if [[ -n "${RELEASE_CANDIDATE_DIR:-}" ]]; then
@@ -47,7 +47,7 @@ with tarfile.open(next((root / 'dist').glob('*.tar.gz'))) as archive:
 PY
 uv build --wheel "$scratch"/sdist/* --out-dir "$scratch/rebuilt"
 uv run --no-sync python scripts/verify_wheel.py "$scratch/rebuilt"
-python3 scripts/verify_release_candidate.py "$scratch"/rebuilt/*.whl "$PWD"
+python3 scripts/verify_release_candidate.py "$scratch"/rebuilt/*.whl
 cmp "$scratch"/dist/*.whl "$scratch"/rebuilt/*.whl
 uv pip install --no-config --python "$scratch/venv/bin/python" --no-deps --reinstall "$scratch"/rebuilt/*.whl
 (cd "$scratch" && "$scratch/venv/bin/python" -I -m pytest -c /dev/null -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests --junitxml="$scratch/sdist.xml")

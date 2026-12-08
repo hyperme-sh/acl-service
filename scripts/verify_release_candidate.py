@@ -43,6 +43,5 @@ def verify(wheel, source):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('wheel', type=Path)
-    parser.add_argument('source', type=Path)
     args = parser.parse_args()
-    print(verify(args.wheel, args.source)['wheel_sha256'])
+    print(verify(args.wheel, Path(__file__).resolve().parents[1])['wheel_sha256'])

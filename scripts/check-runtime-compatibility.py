@@ -1,6 +1,7 @@
 """Compare the qualified owner OCI runtime with its previously published API."""
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -151,11 +152,11 @@ def compare_admission_contract(previous, candidate):
             and previous == candidate, "Patch changed the installed ACL admission files")
 
 
-def main(repository, tag, revision, image, previous_tag, previous_revision, previous_image, tagged_source):
+def main(repository, tag, revision, image, previous_tag, previous_revision, previous_image):
     candidate_runtime = runtime_contract(image, repository, revision, include_package=True)
     require(candidate_runtime["package_version"] == tag.removeprefix("v"),
             "Installed package version differs from the requested OCI tag")
-    tagged_version, declared_package = package_contract(tagged_source)
+    tagged_version, declared_package = package_contract(Path(__file__).resolve().parents[1] / "tagged-source")
     require(tagged_version == candidate_runtime["package_version"], "Tagged and installed package versions differ")
     verify_package_contract(declared_package, candidate_runtime["package"])
     if not previous_tag:
