@@ -20,6 +20,11 @@ class NetworkJournalTransaction:
     def _execute(self, sql, **params):
         return self.db.execute(text(sql), {"principal": self.principal, **params})
 
+    def founder(self):
+        return self._execute(
+            "SELECT founder_key FROM acl_service.history_accounts WHERE principal=:principal"
+        ).scalar_one_or_none()
+
     def read(self):
         record = self._execute(
             """SELECT a.genesis, a.founder_key, f.head, f.head_id FROM acl_service.history_accounts a

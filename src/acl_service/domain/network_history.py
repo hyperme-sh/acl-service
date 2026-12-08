@@ -84,6 +84,14 @@ class NetworkHistory:
             tx.enroll(record, founder, view["headId"])
             return view
 
+    def founder(self, principal):
+        with self.store.transaction(principal, write=False) as tx:
+            retained = tx.founder()
+        key = retained if retained is not None else self.founders.get(principal)
+        if key is None:
+            raise NetworkNotEnrolled()
+        return {"principal": principal, "founderKey": key}
+
     def current(self, principal):
         with self.store.transaction(principal, write=False) as tx:
             return self._view(self._required(tx), int(self.clock()))

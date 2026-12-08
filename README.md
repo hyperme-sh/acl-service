@@ -23,6 +23,7 @@ network-admin decision.
 
 | Method | Route under `/api/v1/acl/networks/{principal}` | Behavior |
 | --- | --- | --- |
+| GET | `/founder` | Return the independently trusted public founder for Edge verification. The enrolled key takes precedence over first-enrollment configuration. |
 | PUT | `/genesis` | Verify and enroll `{"record": <signed network-genesis>}`. A valid signature over the same genesis returns its original stored history. |
 | POST | `/records` | Admit `{"record": <signed record>}` against the committed head. Forward the caller's bearer to User for a signed cancel. |
 | GET | `/recovery` | Read the current verified chain without credentials, including its pending, effective, cancelled or frozen recovery state. |

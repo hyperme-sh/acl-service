@@ -75,6 +75,11 @@ async def _response(call, *args):
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
+@router.get("/{principal:path}/founder")
+async def founder(principal: str, request: Request):
+    return await _response(_source(principal, request).founder, principal)
+
+
 @router.get("/{principal:path}/recovery")
 async def recovery(principal: str, request: Request):
     return await _response(_source(principal, request).current, principal)

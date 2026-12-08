@@ -25,6 +25,9 @@ class Store:
             self.snapshot = before
             raise
 
+    def founder(self):
+        return self.snapshot.founder if self.snapshot else None
+
     def read(self):
         return self.snapshot
 
@@ -77,6 +80,19 @@ def test_enrollment_retry_and_restore():
         with pytest.raises(error):
             source.append(NETWORK, invalid, None)
     assert source.current(NETWORK) == current
+
+
+def test_gateways_lookup_prefers_enrolled_founder_and_refuses_unknown_network():
+    source = service()
+    result = {"principal": NETWORK, "founderKey": "founder"}
+    assert source.founder(NETWORK) == result
+    source.enroll(NETWORK, GENESIS)
+    source.founders.clear()
+    assert source.founder(NETWORK) == result
+    source.founders[NETWORK] = "different-key"
+    assert source.founder(NETWORK) == result
+    with pytest.raises(NetworkNotEnrolled):
+        service().founder("unknown")
 
 
 def test_equivalent_resigning_keeps_original_bytes_and_founding_key():
