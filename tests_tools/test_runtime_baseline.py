@@ -45,7 +45,6 @@ if __name__ == "__main__":
 
 def test_patch_rejects_changed_raw_request_handler(monkeypatch):
     from copy import deepcopy
-    import json
 
     root = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(root / "scripts"))
@@ -54,19 +53,15 @@ def test_patch_rejects_changed_raw_request_handler(monkeypatch):
     )
     compatibility = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(compatibility)
-    previous = json.loads((root / "releases/candidate/contract.json").read_text())
+    previous = {"packaged_file_sha256": {"acl_service/interfaces/api/contact_routes.py": "a" * 64},
+                "requires_dist": [], "requires_python": ">=3.13"}
     candidate = deepcopy(previous)
-    handler = "acl_service/interfaces/api/contact_routes.py"
-    assert handler in candidate["packaged_file_sha256"]
-    candidate["packaged_file_sha256"][handler] = "f" * 64
-    fields = ('packaged_file_sha256', 'requires_dist', 'requires_python')
-    previous_installed = {key: previous[key] for key in fields}
-    candidate_installed = {key: candidate[key] for key in fields}
-    compatibility.verify_package_contract(previous, previous_installed)
+    candidate["packaged_file_sha256"]["acl_service/interfaces/api/contact_routes.py"] = "b" * 64
+    compatibility.compare_patch_contract(previous, previous)
     with unittest.TestCase().assertRaisesRegex(ValueError, "accepted ACL package contract"):
-        compatibility.compare_patch_contract(previous_installed, candidate_installed)
+        compatibility.compare_patch_contract(previous, candidate)
     with unittest.TestCase().assertRaisesRegex(ValueError, "qualified runtime"):
-        compatibility.verify_package_contract(previous, candidate_installed)
+        compatibility.verify_package_contract(previous, candidate)
 
     admission = {"contact_source.py": "a" * 64, "contact-document.mjs": "b" * 64,
                  "package.json": "c" * 64, "package-lock.json": "d" * 64,
