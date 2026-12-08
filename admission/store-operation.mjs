@@ -86,7 +86,9 @@ function apply({principal, kind, head, generation, rows, operation}) {
       requireValue(row.principal === principal && parsePrincipalId(row.signingPub).ok &&
         parsePrincipalId(row.epub).ok && hex(row.bytesHex, recoveryMax));
       const bytes = Buffer.from(row.bytesHex, 'hex');
-      requireValue(bytes.length >= recoveryHeaderBytes && bytes[0] === 1 && Number.isSafeInteger(row.rotationSeq) &&
+      // Passphrase and recovery-code copies share the bounded opaque header.
+      requireValue(bytes.length >= recoveryHeaderBytes && (bytes[0] === 1 || bytes[0] === 2) &&
+        Number.isSafeInteger(row.rotationSeq) &&
         bytes.readBigUInt64LE(25) === BigInt(row.rotationSeq));
       const current = row.rotationSeq === head.sequence;
       requireValue(current || row.rotationSeq === head.sequence + 1);

@@ -181,8 +181,9 @@ async def test_genesis_wrap_recipient_opens_http_readback(tmp_path, migrated_syn
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["recovery", "wraps"])
-async def test_last_generation_contention_and_ledger_rollback(tmp_path, migrated_sync_url, monkeypatch, kind):
+@pytest.mark.parametrize(("kind", "format_byte"), [("recovery", "01"), ("recovery", "02"),
+                                                     ("recovery", "03"), ("wraps", None)])
+async def test_last_generation_contention_and_ledger_rollback(tmp_path, migrated_sync_url, monkeypatch, kind, format_byte):
     import asyncio
     import hashlib
     import shutil
@@ -213,6 +214,9 @@ async def test_last_generation_contention_and_ledger_rollback(tmp_path, migrated
     initialize(snapshot, hashlib.sha256(snapshot.read_bytes()).hexdigest(), anchor)
     writer.store = SqliteHistoryStore(db, freshness_path=anchor, require_authority_checkpoint=True)
     row = ops["wrap" if kind == "wraps" else "current"]["row"]
+    if format_byte is not None:
+        # The store authorizes the exact opaque envelope, even for an unsupported format.
+        row = {**row, "bytesHex": format_byte + row["bytesHex"][2:]}
 
     def encode(*fields):
         parts = [str(field).encode() for field in fields]
@@ -246,6 +250,12 @@ async def test_last_generation_contention_and_ledger_rollback(tmp_path, migrated
         headers={"X-Tenant-ID": str(tenant)},
     ) as client:
         operation = put(MAX_GENERATION - 1, "none")
+        if format_byte == "03":
+            assert (await client.post("operations", json=operation)).status_code == 403
+            unchanged = await client.get("rows/" + slot)
+            assert unchanged.status_code == 200
+            assert (unchanged.json()["generation"], unchanged.json()["row"]) == (MAX_GENERATION - 1, None)
+            return
         responses = await asyncio.gather(*(client.post("operations", json=operation) for _ in range(2)))
         success, rejected = sorted(responses, key=lambda result: result.status_code)
         assert success.status_code == 200 and success.json() == {"generation": MAX_GENERATION}
