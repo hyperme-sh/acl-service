@@ -3,7 +3,12 @@
 ## Network genesis and recovery
 
 The ACL owner migration installs the enrolled history tables in the existing ACL
-database. Configure `ACL_NETWORK_FOUNDERS` as a JSON object mapping each stable
+database. For shared TEST PostgreSQL, the deployment migration owner calls
+`acl_service.migrate.install_network_history(engine, runtime_role=...)` once
+per reconciliation. The runtime role receives access to the three history
+tables. A composed ACL app registers `network_history_routes.router` under
+`/api/v1` and sets `app.state.network_history = load_network_history(engine)`
+with its runtime engine. Configure `ACL_NETWORK_FOUNDERS` as a JSON object mapping each stable
 network ID to its independently trusted founding P-256 public key in SociACL
 `x.y` format. Keep the original founding public key available on restore.
 `ACL_MEMBERSHIP_USER_ORIGIN` supplies the HTTPS origin for User's request-time

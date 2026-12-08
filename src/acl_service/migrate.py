@@ -51,20 +51,7 @@ def install_owner_schema(engine, tenants, *, statement_bindings_file=None):
         if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 2")) is None:
             db.exec_driver_sql(migrations.joinpath("0002_owner_policy.sql").read_text())
             db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (2)")
-        if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 3")) is None:
-            from acl_service.infrastructure.postgres_media_provision import HISTORY_TABLES
-            for ddl in HISTORY_TABLES:
-                db.exec_driver_sql(ddl)
-            db.exec_driver_sql("""
-                ALTER TABLE history_head_floors ADD COLUMN head_id text NOT NULL
-                    CHECK (head_id ~ '^[0-9a-f]{64}$')
-            """)
-            db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (3)")
-        db.exec_driver_sql("""
-            GRANT SELECT, INSERT ON acl_service.history_accounts, acl_service.history_entries,
-                acl_service.history_head_floors TO acl_runtime;
-            GRANT UPDATE (head, head_id) ON acl_service.history_head_floors TO acl_runtime;
-        """)
+        _install_network_history(db, "acl_runtime")
         db.execute(text("INSERT INTO acl_service.service_tenants (tenant_id) VALUES (:id) ON CONFLICT DO NOTHING"),
                    [{"id": tenant} for tenant in tenant_ids])
 
@@ -83,6 +70,43 @@ def install_owner_schema(engine, tenants, *, statement_bindings_file=None):
 
 
     migrate_statement_floors(engine, statement_bindings_file, ("acl_runtime",), tenant_ids)
+
+
+def install_network_history(engine, *, runtime_role):
+    """Install only ACL's public network journal in an existing shared PostgreSQL database."""
+    with engine.begin() as db:
+        db.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtextextended('acl_service', 0))")
+        db.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS acl_service")
+        if not db.scalar(text("""
+            SELECT pg_get_userbyid(nspowner) = current_user
+              AND NOT pg_has_role(:role, current_user, 'MEMBER')
+            FROM pg_namespace WHERE nspname = 'acl_service'
+        """), {"role": runtime_role}):
+            raise ValueError("Separate ACL schema owner and runtime role required")
+        db.exec_driver_sql("SET LOCAL search_path TO acl_service, pg_catalog")
+        db.exec_driver_sql("""
+            CREATE TABLE IF NOT EXISTS acl_service.schema_revisions (revision integer PRIMARY KEY)
+        """)
+        _install_network_history(db, runtime_role)
+
+
+def _install_network_history(db, runtime_role):
+    from acl_service.infrastructure.postgres_media_provision import HISTORY_TABLES
+    if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 3")) is None:
+        for ddl in HISTORY_TABLES:
+            db.exec_driver_sql(ddl)
+        db.exec_driver_sql("""
+            ALTER TABLE history_head_floors ADD COLUMN head_id text NOT NULL
+                CHECK (head_id ~ '^[0-9a-f]{64}$')
+        """)
+        db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (3)")
+    role = db.dialect.identifier_preparer.quote_identifier(runtime_role)
+    db.exec_driver_sql(f"""
+        GRANT USAGE ON SCHEMA acl_service TO {role};
+        GRANT SELECT, INSERT ON acl_service.history_accounts, acl_service.history_entries,
+            acl_service.history_head_floors TO {role};
+        GRANT UPDATE (head, head_id) ON acl_service.history_head_floors TO {role};
+    """)
 
 
 def migrate_statement_floors(engine, bindings_file, runtime_roles, tenant_ids=None, *, before_commit=None):
