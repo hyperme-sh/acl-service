@@ -16,12 +16,22 @@ from acl_service.infrastructure.network_history_store import NetworkHistoryStore
 from acl_service.interfaces.api.signed_store_routes import _unique_fields, _invalid_constant
 
 router = APIRouter(prefix="/acl/networks", tags=["Network history"])
+PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}")
+ROUTE_METHODS = {"recovery": "GET", "founder": "GET", "genesis": "PUT", "records": "POST"}
+
+
+def is_network_history_path(path, method):
+    prefix = "/api/v1/acl/networks/"
+    if not path.startswith(prefix):
+        return False
+    network, _, suffix = path[len(prefix):].rpartition("/")
+    return ROUTE_METHODS.get(suffix) == method and PRINCIPAL.fullmatch(network) is not None
 
 
 def load_network_history(engine):
     founders = json.loads(os.environ.get("ACL_NETWORK_FOUNDERS", "{}"), object_pairs_hook=_unique_fields)
     if not isinstance(founders, dict) or any(
-        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}", network)
+        not PRINCIPAL.fullmatch(network)
         or not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}", key)
         for network, key in founders.items()
     ):
@@ -32,6 +42,13 @@ def load_network_history(engine):
 def attach_network_history(app, engine):
     """Register the network routes on a composed ACL application."""
     app.state.network_history = load_network_history(engine)
+    register_network_routes(app)
+
+
+def register_network_routes(app):
+    # Keep a public read from consuming the capacity used for an admin cancel.
+    app.state.network_read_slots = asyncio.Semaphore(1)
+    app.state.network_write_slots = asyncio.Semaphore(1)
     app.include_router(router, prefix="/api/v1")
 
 
@@ -40,10 +57,14 @@ async def _record(request):
             or request.headers.get("content-encoding", "identity") != "identity"):
         raise HTTPException(415, "Expected uncompressed JSON")
     body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > 256 * 1024:
-            raise HTTPException(413, "Network record too large")
-        body.extend(chunk)
+    try:
+        async with asyncio.timeout(5):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > 256 * 1024:
+                    raise HTTPException(413, "Network record too large")
+                body.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, "Network record upload timed out") from None
     try:
         payload = json.loads(body.decode("utf8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
         if isinstance(payload, dict) and set(payload) == {"record"} and isinstance(payload["record"], dict):
@@ -54,14 +75,29 @@ async def _record(request):
 
 
 def _source(principal, request):
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}", principal):
+    if not PRINCIPAL.fullmatch(principal):
         raise HTTPException(404, "Unknown network")
     return request.app.state.network_history
 
 
-async def _response(call, *args):
+async def _response(request, call, *args):
+    state = request.app.state
+    slots = state.network_read_slots if request.method == "GET" else state.network_write_slots
+    if slots.locked():
+        raise HTTPException(429, "Network history busy")
+    await slots.acquire()
+    def finished(task):
+        if not task.cancelled():
+            task.exception()
+        slots.release()
     try:
-        body = await asyncio.to_thread(call, *args)
+        work = asyncio.create_task(asyncio.to_thread(call, *args))
+    except BaseException:
+        slots.release()
+        raise
+    work.add_done_callback(finished)
+    try:
+        body = await asyncio.shield(work)
     except NetworkNotEnrolled:
         raise HTTPException(404, "Network genesis unavailable") from None
     except PermissionError:
@@ -77,22 +113,22 @@ async def _response(call, *args):
 
 @router.get("/{principal:path}/founder")
 async def founder(principal: str, request: Request):
-    return await _response(_source(principal, request).founder, principal)
+    return await _response(request, _source(principal, request).founder, principal)
 
 
 @router.get("/{principal:path}/recovery")
 async def recovery(principal: str, request: Request):
-    return await _response(_source(principal, request).current, principal)
+    return await _response(request, _source(principal, request).current, principal)
 
 
 @router.put("/{principal:path}/genesis")
 async def genesis(principal: str, request: Request):
     source = _source(principal, request)
-    return await _response(source.enroll, principal, await _record(request))
+    return await _response(request, source.enroll, principal, await _record(request))
 
 
 @router.post("/{principal:path}/records")
 async def admit(principal: str, request: Request):
     source = _source(principal, request)
     check = partial(authorize_cancel, os.environ.get("ACL_MEMBERSHIP_USER_ORIGIN", ""), request.headers.get("authorization"))
-    return await _response(source.append, principal, await _record(request), check)
+    return await _response(request, source.append, principal, await _record(request), check)

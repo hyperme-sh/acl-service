@@ -80,9 +80,8 @@ class NetworkHistoryStore:
     @contextmanager
     def transaction(self, principal, *, write):
         with self.engine.begin() as db:
-            if write:
-                db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))"),
-                           {"scope": "network-history:" + principal})
-            else:
-                db.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            db.exec_driver_sql("SET LOCAL lock_timeout = '3s'")
+            lock = ("SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))" if write else
+                    "SELECT pg_advisory_xact_lock_shared(hashtextextended(:scope,0))")
+            db.execute(text(lock), {"scope": "network-history:" + principal})
             yield NetworkJournalTransaction(db, principal)

@@ -94,7 +94,9 @@ class NetworkHistory:
 
     def current(self, principal):
         with self.store.transaction(principal, write=False) as tx:
-            return self._view(self._required(tx), int(self.clock()))
+            journal = self._required(tx)
+            at = int(self.clock())
+        return self._view(journal, at)
 
     @staticmethod
     def _required(tx):

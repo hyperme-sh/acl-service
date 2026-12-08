@@ -262,8 +262,8 @@ def create_app(
     app.state.statement_bindings = MappingProxyType(dict(statement_bindings)) if statement_bindings is not None else None
     app.state.statement_slots = asyncio.Semaphore(2)
     app.include_router(statement_router, prefix="/api/v1")
-    from acl_service.interfaces.api.network_history_routes import load_network_history, router as network_router
-    app.include_router(network_router, prefix="/api/v1")
+    from acl_service.interfaces.api.network_history_routes import load_network_history, register_network_routes
+    register_network_routes(app)
     app.state.delegation_bindings = MappingProxyType(dict(delegation_bindings)) if delegation_bindings is not None else None
     # Both sources share the same bounded worker budget.
     app.state.delegation_slots = app.state.statement_slots
