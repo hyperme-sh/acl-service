@@ -37,6 +37,11 @@ class StableBaselineTest(unittest.TestCase):
         assert 'snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"' in workflow
         assert '"dir:$qualified_snapshot" "docker://$target"' in workflow
         assert 'sha256sum --check --status' in workflow
+        qualify, publish = workflow.split("  publish:\n")
+        assert 'scripts/check-runtime-compatibility.py' in qualify
+        assert 'packages: write' not in qualify
+        assert 'actions/checkout@' not in publish and 'bash scripts/' not in publish
+        assert 'needs.qualify.outputs.digest' in publish and 'sha256sum --check --status' in publish
         assert '$repository@$' not in workflow
 
 if __name__ == "__main__":

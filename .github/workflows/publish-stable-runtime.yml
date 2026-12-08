@@ -14,14 +14,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  qualify:
+    outputs:
+      digest: ${{ steps.qualification.outputs.digest }}
+      revision: ${{ steps.qualification.outputs.revision }}
+      tag: ${{ steps.qualification.outputs.tag }}
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       actions: read
       contents: read
-      packages: write
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,7 +47,7 @@ jobs:
           ref: ${{ steps.qualification.outputs.revision }}
           path: tagged-source
           persist-credentials: false
-      - name: Promote the qualified owner image
+      - name: Compare the qualified image with the tagged source and stable baseline
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -78,9 +82,6 @@ jobs:
           authfile="$DOCKER_CONFIG/config.json"
           printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
-          digest_of() {
-            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
-          }
           snapshot_image() {
             local ref="$1" expected="$2" snapshot="$3"
             mkdir "$snapshot"
@@ -116,6 +117,46 @@ jobs:
           python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$candidate_local" \
             "$previous_tag" "$previous_revision" "$previous_local"
 
+  publish:
+    needs: qualify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Promote the verified ACL manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          tag_sha: ${{ needs.qualify.outputs.revision }}
+          qualified_tag: ${{ needs.qualify.outputs.tag }}
+          digest: ${{ needs.qualify.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$tag_sha" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$qualified_tag" =~ ^sha-${tag_sha}-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$tag_sha"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-publish.XXXXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          authfile="$DOCKER_CONFIG/config.json"
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
+          qualified_snapshot="$DOCKER_CONFIG/qualified"
+          mkdir "$qualified_snapshot"
+          skopeo copy --authfile "$authfile" --all --preserve-digests "docker://$repository:$qualified_tag" "dir:$qualified_snapshot"
+          printf '%s  %s\n' "${digest#sha256:}" "$qualified_snapshot/manifest.json" | sha256sum --check --status
+          skopeo --override-os linux --override-arch amd64 inspect --config "dir:$qualified_snapshot" |
+            jq -e --arg revision "$tag_sha" --arg source "https://github.com/$GITHUB_REPOSITORY" '
+              .config.Labels["org.opencontainers.image.revision"] == $revision and
+              .config.Labels["org.opencontainers.image.source"] == $source' >/dev/null
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
+          }
           target="$repository:$VERSION"
           if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
             test "$(digest_of "$target")" = "$digest"
