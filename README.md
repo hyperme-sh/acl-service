@@ -1,5 +1,29 @@
 # acl-service
 
+## Network genesis and recovery
+
+The ACL owner migration installs the enrolled history tables in the existing ACL
+database. Configure `ACL_NETWORK_FOUNDERS` as a JSON object mapping each stable
+network ID to its independently trusted founding P-256 public key in SociACL
+`x.y` format. Keep the original founding public key available on restore.
+`ACL_MEMBERSHIP_USER_ORIGIN` supplies the HTTPS origin for User's request-time
+network-admin decision.
+
+| Method | Route under `/api/v1/acl/networks/{principal}` | Behavior |
+| --- | --- | --- |
+| PUT | `/genesis` | Verify and enroll `{"record": <signed network-genesis>}`. Repeating the identical genesis reads its current history. |
+| POST | `/records` | Admit `{"record": <signed record>}` against the committed head. Forward the caller's bearer to User for a signed cancel. |
+| GET | `/recovery` | Read the current verified chain without credentials, including its pending, effective, cancelled or frozen recovery state. |
+
+Each success returns the verified principal, founding key, root key, policy, head
+sequence and ID, signed genesis, ordered entries and `recovery`. Entries retain
+the public admission time and, on a cancel, the signer authorized at admission.
+The recovery object supplies `recordedAt` and `endsAt` in Unix seconds for the
+public wait. ACL returns 404 before enrollment and 409 for a conflicting head.
+Records, admission facts and the head commit in the same database transaction.
+Back up and restore these tables together with the network.
+
+
 Wallet rotation requests and admitted records are bounded to 256 KiB, including
 the state lookup envelope, to accommodate 1,024 retained links and bounded proofs.
 Rotation attestations allow up to 128 KiB; other witness token limits are unchanged.

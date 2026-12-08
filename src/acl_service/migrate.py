@@ -51,6 +51,20 @@ def install_owner_schema(engine, tenants, *, statement_bindings_file=None):
         if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 2")) is None:
             db.exec_driver_sql(migrations.joinpath("0002_owner_policy.sql").read_text())
             db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (2)")
+        if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 3")) is None:
+            from acl_service.infrastructure.postgres_media_provision import HISTORY_TABLES
+            for ddl in HISTORY_TABLES:
+                db.exec_driver_sql(ddl)
+            db.exec_driver_sql("""
+                ALTER TABLE history_head_floors ADD COLUMN head_id text NOT NULL
+                    CHECK (head_id ~ '^[0-9a-f]{64}$')
+            """)
+            db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (3)")
+        db.exec_driver_sql("""
+            GRANT SELECT, INSERT ON acl_service.history_accounts, acl_service.history_entries,
+                acl_service.history_head_floors TO acl_runtime;
+            GRANT UPDATE (head, head_id) ON acl_service.history_head_floors TO acl_runtime;
+        """)
         db.execute(text("INSERT INTO acl_service.service_tenants (tenant_id) VALUES (:id) ON CONFLICT DO NOTHING"),
                    [{"id": tenant} for tenant in tenant_ids])
 
