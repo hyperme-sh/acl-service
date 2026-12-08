@@ -86,17 +86,24 @@ class NetworkHistory:
             if seq != len(entries) + 1:
                 raise HistoryConflict("Refresh the current head")
             at = int(self.clock())
+            current = self._view(genesis, entries, principal, floor, at)
             candidate = {"record": record, "recordedAt": at}
-            if record.get("kind") == "network-cancel":
-                # This signer is provisional until User authorizes the signed subject.
+            is_cancel = record.get("kind") == "network-cancel"
+            if is_cancel:
+                # Provisional until User authorizes the signed subject below.
                 candidate["adminSigner"] = record.get("signer")
-                self._view(genesis, [*entries, candidate], principal, floor, at)
+            updated = self._view(genesis, [*entries, candidate], principal, floor, at)
+            if is_cancel:
                 authorize_cancel(principal, record["subject"])
-                candidate["recordedAt"] = int(self.clock())
-            updated = self._view(genesis, [*entries, candidate], principal, floor, candidate["recordedAt"])
+            # The head remains locked. Between verification and publication the
+            # only time-driven change to existing authority is a pending deadline.
+            recorded_at = int(self.clock())
+            recovery = current["recovery"]
+            if recorded_at < at or (recovery and recovery["status"] == "pending"
+                                    and at < recovery["endsAt"] <= recorded_at):
+                raise HistoryConflict("Network authority changed during admission")
+            candidate["recordedAt"] = recorded_at
             tx.append(candidate, updated["headSeq"], updated["headId"])
-            # Before releasing the lock, ensure the exact recorded second still
-            # describes publication and the decision lies on the same side of the deadline.
-            if int(self.clock()) != candidate["recordedAt"]:
-                raise HistoryConflict("Admission clock advanced; retry the signed record")
-            return updated
+        # Replaying at the published time also reports the actual deadline if
+        # verification or User lookup crossed a second before commit.
+        return self.current(principal)

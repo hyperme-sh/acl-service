@@ -95,10 +95,24 @@ def test_cancel_signature_and_live_authority_are_checked_before_commit():
     assert source.append(NETWORK, row, None) == outcome
 
 
-def test_stalled_commit_rolls_back_without_backdating_publication():
+def test_publication_time_is_assigned_after_verification():
     source = service()
     source.enroll(NETWORK, GENESIS)
-    source.clock = Mock(side_effect=[10, 11])
+    source.clock = Mock(side_effect=[10, 20, 20])
+    view = source.append(NETWORK, {"kind": "network-recovery", "seq": 1, "sig": "valid"}, None)
+    assert view["entries"][0]["recordedAt"] == 20
+
+
+def test_cancel_cannot_win_if_user_returns_after_deadline():
+    source = service()
+    source.enroll(NETWORK, GENESIS)
+    source.clock = Mock(side_effect=[10, 12])
+    def with_deadline(*args):
+        result = verifier(*args)
+        result["recovery"] = {"status": "pending", "endsAt": 12}
+        return result
+    source.verify = with_deadline
+    row = {"kind": "network-cancel", "seq": 1, "sig": "valid", "subject": "admin", "signer": "key"}
     with pytest.raises(HistoryConflict):
-        source.append(NETWORK, {"kind": "network-recovery", "seq": 1, "sig": "valid"}, None)
+        source.append(NETWORK, row, Mock())
     assert source.store.read()[1] == []
