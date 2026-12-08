@@ -22,6 +22,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
+    outputs:
+      runtime: ${{ steps.promote.outputs.record }}
     permissions:
       actions: read
       contents: read
@@ -32,6 +34,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Promote the qualified owner image
+        id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -155,6 +158,41 @@ jobs:
             exit 1
           fi
           test "$(digest_of "$target")" = "$digest"
-          jq -cn --arg version "$VERSION" --arg revision "$tag_sha" --arg repository "$repository" \
-            --arg digest "$digest" '{schema_version:1,version:$version,revision:$revision,repository:$repository,digest:$digest}' |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          record=$(jq -cn --arg version "$VERSION" --arg revision "$tag_sha" --arg repository "$repository" \
+            --arg digest "$digest" '{schema_version:1,version:$version,revision:$revision,repository:$repository,digest:$digest}')
+          printf '%s\n' "$record" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'record=%s\n' "$record" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: publish
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release that carries runtime.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          RUNTIME_RECORD: ${{ needs.publish.outputs.runtime }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          dir=$(mktemp -d "$RUNNER_TEMP/runtime-release.XXXXXX")
+          trap 'rm -rf -- "$dir"' EXIT
+          jq . <<< "$RUNTIME_RECORD" > "$dir/runtime.json"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            if [[ "$(gh release view "$VERSION" --json assets --jq '[.assets[] | select(.name == "runtime.json")] | length')" == 0 ]]; then
+              gh release upload "$VERSION" "$dir/runtime.json"
+            else
+              gh release download "$VERSION" --pattern runtime.json --output "$dir/existing-runtime.json"
+              if ! cmp -s "$dir/runtime.json" "$dir/existing-runtime.json"; then
+                echo "Release $VERSION already has a different runtime.json; nothing was changed." >&2
+                exit 1
+              fi
+            fi
+          else
+            gh release create "$VERSION" --verify-tag --title "ACL $VERSION" --generate-notes --latest "$dir/runtime.json"
+          fi
