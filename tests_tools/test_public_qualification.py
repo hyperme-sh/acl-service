@@ -25,10 +25,16 @@ def test_runtime_transport_is_qualified_ghcr_with_no_actions_archives():
     workflow = (ROOT / '.github/workflows/package.yml').read_text()
     assert 'upload-artifact' not in workflow and 'download-artifact' not in workflow
     assert 'create-github-app-token' not in workflow
-    assert '--channel test --publish' in workflow
-    assert 'needs: image' in workflow and 'needs: package' in workflow
+    stage, rest = workflow.split('  stage:\n')[1].split('  runtime-replay:\n')
+    replay, publish = rest.split('  image:\n')
+    for writer in (stage, publish):
+        assert 'packages: write' in writer and 'actions/checkout@' not in writer
+        assert 'scripts/' not in writer
+    assert 'packages: read' in replay and 'packages: write' not in replay
+    assert 'needs: [stage, runtime-replay]' in publish
+    assert '"docker://$repository@$DIGEST" "docker://$repository:test"' in publish
     assert 'EXPECTED_IMAGE_ID' in workflow
     assert 'scripts/check-runtime-startup.py' in workflow
-    assert '"$current" != "$GITHUB_SHA"' in workflow
+    assert '"$current" == "$GITHUB_SHA"' in workflow
     assert 'workflow_dispatch:' not in workflow
     assert 'env GITHUB_ACTIONS="$GITHUB_ACTIONS" RELEASE_CANDIDATE_DIR=' in workflow

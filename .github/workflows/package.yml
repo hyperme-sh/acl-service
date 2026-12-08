@@ -56,62 +56,59 @@ jobs:
       - name: Remove job-local candidate
         if: always()
         run: rm -rf -- "$RELEASE_CANDIDATE_DIR"
-  image:
+  stage:
     if: github.repository == 'hyperme-sh/acl-service'
     needs: package
     permissions:
       contents: read
       packages: write
     outputs:
-      image-id: ${{ steps.publish.outputs.image-id }}
-      digest: ${{ steps.publish.outputs.digest }}
+      image-id: ${{ steps.build.outputs.id }}
+      tag: ${{ steps.push.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Build and qualify public runtime
-        run: |
-          image="ghcr.io/hyperme-sh/acl-service/runtime:preparation-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          echo "QUALIFIED_IMAGE=$image" >> "$GITHUB_ENV"
-          bash scripts/anonymous-command.sh docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --label org.opencontainers.image.source=https://github.com/hyperme-sh/acl-service -t "$image" .
-          bash scripts/anonymous-command.sh bash scripts/check-image.sh "$image"
-      - name: Publish qualified current main to moving TEST
-        id: publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build the exact public revision without registry credentials
+        id: build
         run: |
           set -euo pipefail
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [[ "$current" != "$GITHUB_SHA" ]]; then
-            echo 'Superseded main; skip moving TEST publication'
-            exit 0
-          fi
-          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-registry.XXXXXX")
-          output=$(mktemp "$RUNNER_TEMP/acl-published.XXXXXX")
-          trap 'rm -rf -- "$DOCKER_CONFIG" "$output"' EXIT
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-build.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          docker build --iidfile "$DOCKER_CONFIG/image-id" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label org.opencontainers.image.source=https://github.com/hyperme-sh/acl-service \
+            "https://github.com/hyperme-sh/acl-service.git#$GITHUB_SHA"
+          printf 'id=%s\n' "$(cat "$DOCKER_CONFIG/image-id")" >> "$GITHUB_OUTPUT"
+      - name: Stage only this run's image in GHCR
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_ID: ${{ steps.build.outputs.id }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]]
+          repository=ghcr.io/hyperme-sh/acl-service/runtime
+          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          target="$repository:$tag"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-stage.XXXXXX")
+          trap 'docker image rm "$target" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          unset GH_TOKEN
-          image_id=$(docker image inspect "$QUALIFIED_IMAGE" --format '{{.Id}}')
-          python3 scripts/publish_container.py --revision "$GITHUB_SHA" --image-id "$image_id" \
-            --qualified-tag "sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --channel test --publish > "$output"
-          cat "$output"
-          python3 - "$output" "$GITHUB_OUTPUT" <<'OUTPUT'
-          import json, re, sys
-          rows = [json.loads(line) for line in open(sys.argv[1]) if line.startswith('{"published":')]
-          row, = (row for row in rows if row['published'].endswith(':test'))
-          digest, = row['registry_digests']
-          assert re.fullmatch(r'ghcr.io/hyperme-sh/acl-service/runtime@sha256:[a-f0-9]{64}', digest)
-          with open(sys.argv[2], 'a') as target:
-              target.write('image-id=' + row['image_id'] + '\ndigest=' + digest + '\n')
-          OUTPUT
-      - name: Remove qualified local image
-        if: always()
-        run: docker image rm "$QUALIFIED_IMAGE" >/dev/null 2>&1 || true
+          if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
+            echo "This run's image tag already exists" >&2
+            exit 1
+          fi
+          error=$(cat "$DOCKER_CONFIG/lookup.err")
+          [[ "$error" == "no such manifest: $target" || "$error" == "manifest unknown" ]]
+          docker tag "$IMAGE_ID" "$target"
+          docker push "$target"
+          digest=$(docker buildx imagetools inspect "$target" --format '{{ .Manifest.Digest }}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'tag=%s\ndigest=%s\n' "$tag" "$digest" >> "$GITHUB_OUTPUT"
   runtime-replay:
-    needs: image
-    if: needs.image.outputs.digest != ''
+    needs: stage
     permissions:
       contents: read
       packages: read
@@ -124,8 +121,8 @@ jobs:
       - name: Pull and replay exact qualified GHCR bytes
         env:
           GHCR_TOKEN: ${{ github.token }}
-          QUALIFIED_DIGEST: ${{ needs.image.outputs.digest }}
-          EXPECTED_IMAGE_ID: ${{ needs.image.outputs.image-id }}
+          QUALIFIED_DIGEST: ghcr.io/hyperme-sh/acl-service/runtime@${{ needs.stage.outputs.digest }}
+          EXPECTED_IMAGE_ID: ${{ needs.stage.outputs.image-id }}
         run: |
           set -euo pipefail
           [[ "$QUALIFIED_DIGEST" =~ ^ghcr.io/hyperme-sh/acl-service/runtime@sha256:[a-f0-9]{64}$ ]]
@@ -137,3 +134,44 @@ jobs:
           test "$(docker image inspect "$QUALIFIED_DIGEST" --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID"
           bash scripts/anonymous-command.sh bash scripts/check-image.sh "$EXPECTED_IMAGE_ID"
           bash scripts/anonymous-command.sh python3 scripts/check-runtime-startup.py "$EXPECTED_IMAGE_ID"
+
+  image:
+    name: Publish TEST / ${{ needs.stage.outputs.tag }} / ${{ needs.stage.outputs.digest }}
+    needs: [stage, runtime-replay]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish qualified current main to moving TEST
+        if: steps.current.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.stage.outputs.tag }}
+          DIGEST: ${{ needs.stage.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^sha-$GITHUB_SHA-$GITHUB_RUN_ID-[1-9][0-9]*$ && "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          repository=ghcr.io/hyperme-sh/acl-service/runtime
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-test.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$DOCKER_CONFIG/config.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
+          }
+          test "$(digest_of "$repository:$TAG")" = "$DIGEST"
+          skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests \
+            "docker://$repository@$DIGEST" "docker://$repository:test"
+          test "$(digest_of "$repository:test")" = "$DIGEST"

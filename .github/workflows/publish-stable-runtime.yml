@@ -138,7 +138,7 @@ jobs:
           set -euo pipefail
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$tag_sha" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$qualified_tag" =~ ^sha-${tag_sha}-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          [[ "$qualified_tag" == "$VERSION" || "$qualified_tag" =~ ^sha-${tag_sha}-[1-9][0-9]*-[1-9][0-9]*$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$tag_sha"
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-publish.XXXXXXXX")
@@ -162,6 +162,7 @@ jobs:
             test "$(digest_of "$target")" = "$digest"
           elif [[ "$(cat "$DOCKER_CONFIG/lookup.err")" == "no such manifest: $target" ||
                     "$(cat "$DOCKER_CONFIG/lookup.err")" == "manifest unknown" ]]; then
+            test "$qualified_tag" != "$VERSION"
             skopeo copy --authfile "$authfile" --all --preserve-digests \
               "dir:$qualified_snapshot" "docker://$target"
           else

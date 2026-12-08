@@ -10,8 +10,10 @@ def test_preparation_verifies_both_wheels_against_independent_source():
 
 def test_azure_identity_is_isolated_from_repository_code():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/publish-azure-runtime.yml").read_text()
-    qualify, publish = workflow.split("  publish:\n")
-    assert "actions/checkout@" in qualify and "id-token: write" not in qualify
-    assert "needs: qualify" in publish and "id-token: write" in publish
-    assert "needs.qualify.outputs.digest" in publish
-    assert "actions/checkout@" not in publish and "bash scripts/" not in publish
+    assert "id-token: write" in workflow
+    assert "actions/checkout@" not in workflow and "scripts/" not in workflow
+    assert "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION_TAG" in workflow
+    assert "org.opencontainers.image.revision" in workflow
+    assert "org.opencontainers.image.source" in workflow
+    assert "steps.release.outputs.digest" in workflow
+    assert workflow.index("org.opencontainers.image.source") < workflow.index("azure/login@")

@@ -20,35 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  qualify:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-    outputs:
-      digest: ${{ steps.release.outputs.digest }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION_TAG: ${{ inputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Resolve qualification for the stable version tag
-        id: release
-        shell: bash
-        run: |
-          set -euo pipefail
-          qualification=$(bash scripts/qualified-tag.sh "$VERSION_TAG")
-          read -r revision qualified_tag digest <<<"$qualification"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-
   publish:
-    needs: qualify
     if: github.ref == 'refs/heads/main'
     environment: acl-azure-release
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
@@ -61,14 +33,28 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION_TAG: ${{ inputs.version }}
     steps:
-      - name: Verify the release inputs before Azure sign-in
-        env:
-          DIGEST: ${{ needs.qualify.outputs.digest }}
+      - name: Verify the stable version and image source before Azure sign-in
+        id: release
         shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION_TAG" --jq .sha)
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/pyproject.toml?ref=$revision" |
+            python3 -c 'import sys, tomllib; sys.exit(tomllib.load(sys.stdin.buffer)["project"]["version"] != sys.argv[1])' "${VERSION_TAG#v}"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-version.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$DOCKER_CONFIG/config.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          repository=ghcr.io/hyperme-sh/acl-service/runtime
+          digest=$(docker buildx imagetools inspect "$repository:$VERSION_TAG" --format '{{ .Manifest.Digest }}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          skopeo --override-os linux --override-arch amd64 inspect --config --authfile "$DOCKER_CONFIG/config.json" "docker://$repository@$digest" |
+            jq -e --arg revision "$revision" --arg source "https://github.com/$GITHUB_REPOSITORY" '
+              .config.Labels["org.opencontainers.image.revision"] == $revision and
+              .config.Labels["org.opencontainers.image.source"] == $source' >/dev/null
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Scope the Azure CLI configuration to this job
         shell: bash
@@ -82,7 +68,7 @@ jobs:
 
       - name: Copy the qualified image without rebuilding and verify the tag
         env:
-          DIGEST: ${{ needs.qualify.outputs.digest }}
+          DIGEST: ${{ steps.release.outputs.digest }}
           ACR_TENANT: ${{ vars.AZURE_TENANT_ID }}
         shell: bash
         run: |
