@@ -5,7 +5,7 @@ import json
 from sqlalchemy import text
 
 from acl_service.domain.history_store import HistorySnapshot
-from acl_service.domain.network_history import NetworkHistoryUnavailable
+from acl_service.domain.network_history import NetworkHistoryUnavailable, NetworkJournal
 
 
 def _encode(value):
@@ -22,7 +22,7 @@ class NetworkJournalTransaction:
 
     def read(self):
         record = self._execute(
-            """SELECT a.genesis, f.head, f.head_id FROM acl_service.history_accounts a
+            """SELECT a.genesis, a.founder_key, f.head, f.head_id FROM acl_service.history_accounts a
                LEFT JOIN acl_service.history_head_floors f USING(principal)
                WHERE a.principal=:principal"""
         ).one_or_none()
@@ -41,12 +41,13 @@ class NetworkJournalTransaction:
         if record.head != snapshot.revision or not record.head_id:
             raise NetworkHistoryUnavailable("Network head differs from stored history")
         floor = {"headSeq": record.head, "headId": record.head_id}
-        return json.loads(snapshot.genesis), [json.loads(row) for row in snapshot.entries], floor
+        return NetworkJournal(self.principal, record.founder_key, json.loads(snapshot.genesis),
+                              [json.loads(row) for row in snapshot.entries], floor)
 
-    def enroll(self, genesis, head_id):
+    def enroll(self, genesis, founder, head_id):
         self._execute(
-            "INSERT INTO acl_service.history_accounts (principal,genesis) VALUES (:principal,:genesis)",
-            genesis=_encode(genesis),
+            """INSERT INTO acl_service.history_accounts (principal,genesis,founder_key)
+               VALUES (:principal,:genesis,:founder)""", genesis=_encode(genesis), founder=founder,
         )
         self._execute(
             """INSERT INTO acl_service.history_head_floors (principal,head,head_id)

@@ -18,11 +18,11 @@ def transport():
     return TestClient(app), source
 
 
-def test_notice_discloses_only_configured_networks_and_reads_current_state(transport):
+def test_notice_checks_principal_and_reads_current_state(transport):
     client, source = transport
     source.current.return_value = {"principal": "example.test", "recovery": {"status": "pending", "endsAt": 259210}}
     base = "/api/v1/acl/networks/"
-    assert client.get(base + "unconfigured/recovery").status_code == 404
+    assert client.get(base + "bad!/recovery").status_code == 404
     source.current.assert_not_called()
     response = client.get(base + "example.test/recovery")
     assert response.json() == source.current.return_value

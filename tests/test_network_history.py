@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
-from acl_service.domain.network_history import NetworkHistory, NetworkNotEnrolled
+from acl_service.domain.network_history import NetworkHistory, NetworkJournal, NetworkNotEnrolled
 
 
 NETWORK = "example.test"
@@ -28,16 +28,16 @@ class Store:
     def read(self):
         return self.snapshot
 
-    def enroll(self, record, head):
-        self.snapshot = (record, [], {"headSeq": 0, "headId": head})
+    def enroll(self, record, founder, head):
+        self.snapshot = NetworkJournal(record["principal"], founder, record, [], {"headSeq": 0, "headId": head})
 
     def append(self, entry, seq, head):
-        genesis, entries, _ = self.snapshot
-        self.snapshot = genesis, [*entries, entry], {"headSeq": seq, "headId": head}
+        self.snapshot.entries.append(entry)
+        self.snapshot.floor = {"headSeq": seq, "headId": head}
 
 
 def verifier(genesis, entries, context):
-    if genesis != GENESIS or context["founderKey"] != "founder":
+    if type(genesis.get("v")) is not int or genesis != GENESIS or context["founderKey"] != "founder":
         raise AdmissionRejected()
     assert context["principal"] == NETWORK
     if "headSeq" in context:
@@ -58,13 +58,16 @@ def test_enrollment_retry_and_restore():
     with pytest.raises(NetworkNotEnrolled):
         source.current(NETWORK)
     genesis_view = source.enroll(NETWORK, GENESIS)
-    assert source.enroll(NETWORK, dict(reversed(tuple(GENESIS.items())))) == genesis_view
-    with pytest.raises(HistoryConflict):
+    retry = source.enroll(NETWORK, dict(reversed(tuple(GENESIS.items()))))
+    assert retry == genesis_view
+    with pytest.raises(AdmissionRejected):
         source.enroll(NETWORK, dict(GENESIS, v=True))
     row = {"kind": "network-rotate", "seq": 1, "sig": "valid"}
     current = source.append(NETWORK, row, None)
-    assert source.append(NETWORK, row, None) == current
+    retry = source.append(NETWORK, row, None)
+    assert retry == current
     restored = service()
+    restored.founders = {}
     restored.store.snapshot = deepcopy(source.store.snapshot)
     assert restored.current(NETWORK) == current
     assert current["entries"] == [{"record": row, "recordedAt": 10}]
@@ -74,6 +77,28 @@ def test_enrollment_retry_and_restore():
         with pytest.raises(error):
             source.append(NETWORK, invalid, None)
     assert source.current(NETWORK) == current
+
+
+def test_equivalent_resigning_keeps_original_bytes_and_founding_key():
+    def checking(genesis, entries, context):
+        if genesis.get("sig") not in ("original", "resigned"):
+            raise AdmissionRejected()
+        if context["founderKey"] != "founder":
+            raise AdmissionRejected()
+        return {"headSeq": 0, "headId": genesis["rootKey"], "recovery": None}
+    source = NetworkHistory(Store(), {NETWORK: "founder"}, verifier=checking)
+    record = {**GENESIS, "rootKey": "root", "sig": "original"}
+    first = source.enroll(NETWORK, record)
+    retry = source.enroll(NETWORK, dict(record, sig="resigned"))
+    assert retry == first and source.store.read().genesis == record
+    with pytest.raises(HistoryConflict):
+        source.enroll(NETWORK, dict(record, rootKey="different"))
+    with pytest.raises(AdmissionRejected):
+        source.enroll(NETWORK, dict(record, sig="invalid"))
+    source.founders[NETWORK] = "another-founder"
+    with pytest.raises(HistoryConflict):
+        source.enroll(NETWORK, record)
+    assert source.current(NETWORK) == first
 
 
 def test_cancel_signature_and_live_authority_are_checked_before_commit():
@@ -92,7 +117,8 @@ def test_cancel_signature_and_live_authority_are_checked_before_commit():
     authority.assert_called_with(NETWORK, "subject")
     assert outcome["entries"] == [{"record": row, "recordedAt": 10, "adminSigner": "key"}]
     assert source.current(NETWORK) == outcome
-    assert source.append(NETWORK, row, None) == outcome
+    retry = source.append(NETWORK, row, None)
+    assert retry == outcome
 
 
 def test_publication_time_is_assigned_after_verification():
@@ -115,4 +141,4 @@ def test_cancel_cannot_win_if_user_returns_after_deadline():
     row = {"kind": "network-cancel", "seq": 1, "sig": "valid", "subject": "admin", "signer": "key"}
     with pytest.raises(HistoryConflict):
         source.append(NETWORK, row, Mock())
-    assert source.store.read()[1] == []
+    assert source.store.read().entries == []

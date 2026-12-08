@@ -1,4 +1,5 @@
 """Admit public network records and replay the committed journal with SociACL."""
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import subprocess
@@ -39,6 +40,15 @@ def same_record(first, second):
     return json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
 
 
+@dataclass
+class NetworkJournal:
+    principal: str
+    founder: str
+    genesis: dict
+    entries: list
+    floor: dict
+
+
 class NetworkHistory:
     def __init__(self, store, founders, *, verifier=verify, clock=time.time):
         self.store = store
@@ -46,27 +56,37 @@ class NetworkHistory:
         self.verify = verifier
         self.clock = clock
 
-    def _view(self, genesis, entries, principal, floor, at):
-        founder = self.founders[principal]
-        context = dict(principal=principal, founderKey=founder, now=at, **floor)
-        state = self.verify(genesis, entries, context)
-        return {**state, "founderKey": founder, "genesis": genesis, "entries": entries}
+    def _view(self, journal, at, candidate=None):
+        context = dict(principal=journal.principal, founderKey=journal.founder, now=at, **journal.floor)
+        entries = journal.entries if candidate is None else [*journal.entries, candidate]
+        state = self.verify(journal.genesis, entries, context)
+        return {**state, "founderKey": journal.founder, "genesis": journal.genesis, "entries": entries}
 
     def enroll(self, principal, record):
+        founder = self.founders.get(principal)
+        if founder is None:
+            raise NetworkNotEnrolled()
         with self.store.transaction(principal, write=True) as tx:
             held = tx.read()
             if held is not None:
-                if not same_record(held[0], record):
-                    raise HistoryConflict("Network already enrolled")
-                return self._view(*held[:2], principal, held[2], int(self.clock()))
-            view = self._view(record, [], principal, {}, int(self.clock()))
-            tx.enroll(record, view["headId"])
+                if held.founder != founder:
+                    raise HistoryConflict("Network already enrolled with another founder")
+                at = int(self.clock())
+                current = self._view(held, at)
+                if not same_record(held.genesis, record):
+                    original = NetworkJournal(principal, founder, held.genesis, [], {})
+                    proposal = NetworkJournal(principal, founder, record, [], {})
+                    if self._view(original, at)["headId"] != self._view(proposal, at)["headId"]:
+                        raise HistoryConflict("Network already enrolled with another genesis")
+                return current
+            journal = NetworkJournal(principal, founder, record, [], {})
+            view = self._view(journal, int(self.clock()))
+            tx.enroll(record, founder, view["headId"])
             return view
 
     def current(self, principal):
         with self.store.transaction(principal, write=False) as tx:
-            genesis, entries, floor = self._required(tx)
-            return self._view(genesis, entries, principal, floor, int(self.clock()))
+            return self._view(self._required(tx), int(self.clock()))
 
     @staticmethod
     def _required(tx):
@@ -77,22 +97,23 @@ class NetworkHistory:
 
     def append(self, principal, record, authorize_cancel):
         with self.store.transaction(principal, write=True) as tx:
-            genesis, entries, floor = self._required(tx)
+            journal = self._required(tx)
+            entries = journal.entries
             seq = record.get("seq")
             if type(seq) is not int or seq < 1:
                 raise AdmissionRejected("Invalid sequence")
             if seq <= len(entries) and same_record(entries[seq - 1]["record"], record):
-                return self._view(genesis, entries, principal, floor, int(self.clock()))
+                return self._view(journal, int(self.clock()))
             if seq != len(entries) + 1:
                 raise HistoryConflict("Refresh the current head")
             at = int(self.clock())
-            current = self._view(genesis, entries, principal, floor, at)
+            current = self._view(journal, at)
             candidate = {"record": record, "recordedAt": at}
             is_cancel = record.get("kind") == "network-cancel"
             if is_cancel:
                 # Provisional until User authorizes the signed subject below.
                 candidate["adminSigner"] = record.get("signer")
-            updated = self._view(genesis, [*entries, candidate], principal, floor, at)
+            updated = self._view(journal, at, candidate)
             if is_cancel:
                 authorize_cancel(principal, record["subject"])
             # The head remains locked. Between verification and publication the

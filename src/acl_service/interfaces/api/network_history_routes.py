@@ -29,6 +29,12 @@ def load_network_history(engine):
     return NetworkHistory(NetworkHistoryStore(engine), founders)
 
 
+def attach_network_history(app, engine):
+    """Register the network routes on a composed ACL application."""
+    app.state.network_history = load_network_history(engine)
+    app.include_router(router, prefix="/api/v1")
+
+
 async def _record(request):
     if (request.headers.get("content-type", "").split(";")[0].strip() != "application/json"
             or request.headers.get("content-encoding", "identity") != "identity"):
@@ -43,15 +49,14 @@ async def _record(request):
         if isinstance(payload, dict) and set(payload) == {"record"} and isinstance(payload["record"], dict):
             return payload["record"]
     except (ValueError, RecursionError):
-        pass
+        raise HTTPException(422, "Invalid network JSON") from None
     raise HTTPException(422, "Expected one signed network record")
 
 
 def _source(principal, request):
-    history = request.app.state.network_history
-    if principal not in history.founders:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}", principal):
         raise HTTPException(404, "Unknown network")
-    return history
+    return request.app.state.network_history
 
 
 async def _response(call, *args):

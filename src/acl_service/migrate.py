@@ -95,6 +95,7 @@ def _install_network_history(db, runtime_role):
     if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 3")) is None:
         for ddl in HISTORY_TABLES:
             db.exec_driver_sql(ddl)
+        db.exec_driver_sql("ALTER TABLE history_accounts ADD COLUMN founder_key text NOT NULL")
         db.exec_driver_sql("""
             ALTER TABLE history_head_floors ADD COLUMN head_id text NOT NULL
                 CHECK (head_id ~ '^[0-9a-f]{64}$')

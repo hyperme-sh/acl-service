@@ -6,17 +6,24 @@ The ACL owner migration installs the enrolled history tables in the existing ACL
 database. For shared TEST PostgreSQL, the deployment migration owner calls
 `acl_service.migrate.install_network_history(engine, runtime_role=...)` once
 per reconciliation. The runtime role receives access to the three history
-tables. A composed ACL app registers `network_history_routes.router` under
-`/api/v1` and sets `app.state.network_history = load_network_history(engine)`
-with its runtime engine. Configure `ACL_NETWORK_FOUNDERS` as a JSON object mapping each stable
-network ID to its independently trusted founding P-256 public key in SociACL
-`x.y` format. Keep the original founding public key available on restore.
+tables. A composed ACL app calls `attach_network_history(app, engine)` from
+`acl_service.interfaces.api.network_history_routes` with its runtime engine.
+The signing lane enrolls its signed record with
+`acl_service.network_genesis_cli.enroll_network_genesis(engine, principal, founder_key, record)`.
+Use `read_network_history(engine, principal)` from the same module to verify an
+enrolled or restored network. A repeat signing of identical genesis bytes under
+the same founder returns the originally enrolled record.
+The enrollment transaction stores the independently supplied founding public key
+and signed genesis together. Replicated state suffices to verify subsequent
+requests and restores. HTTP enrollment uses `ACL_NETWORK_FOUNDERS`, a JSON
+object mapping permitted network IDs to their independently trusted public keys
+in SociACL `x.y` format.
 `ACL_MEMBERSHIP_USER_ORIGIN` supplies the HTTPS origin for User's request-time
 network-admin decision.
 
 | Method | Route under `/api/v1/acl/networks/{principal}` | Behavior |
 | --- | --- | --- |
-| PUT | `/genesis` | Verify and enroll `{"record": <signed network-genesis>}`. Repeating the identical genesis reads its current history. |
+| PUT | `/genesis` | Verify and enroll `{"record": <signed network-genesis>}`. A valid signature over the same genesis returns its original stored history. |
 | POST | `/records` | Admit `{"record": <signed record>}` against the committed head. Forward the caller's bearer to User for a signed cancel. |
 | GET | `/recovery` | Read the current verified chain without credentials, including its pending, effective, cancelled or frozen recovery state. |
 
