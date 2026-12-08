@@ -73,10 +73,9 @@ def install_owner_schema(engine, tenants, *, statement_bindings_file=None):
 
 
 def install_network_history(engine, *, runtime_role):
-    """Install only ACL's public network journal in an existing shared PostgreSQL database."""
+    """Install the network journal in the deployment-owned acl_service schema."""
     with engine.begin() as db:
         db.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtextextended('acl_service', 0))")
-        db.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS acl_service")
         if not db.scalar(text("""
             SELECT pg_get_userbyid(nspowner) = current_user
               AND NOT pg_has_role(:role, current_user, 'MEMBER')

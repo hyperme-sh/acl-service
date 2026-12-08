@@ -3,7 +3,8 @@
 ## Network genesis and recovery
 
 The ACL owner migration installs the enrolled history tables in the existing ACL
-database. For shared TEST PostgreSQL, the deployment migration owner calls
+database. For shared TEST PostgreSQL, Infra provides the existing migration
+role with ownership of the `acl_service` schema. The same role calls
 `acl_service.migrate.install_network_history(engine, runtime_role=...)` once
 per reconciliation. The runtime role receives access to the three history
 tables. A composed ACL app calls `attach_network_history(app, engine)` from
