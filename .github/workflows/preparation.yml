@@ -32,8 +32,8 @@ jobs:
           cmp core-allocation-wire/src/api/domain/group_allocation_request.py src/acl_service/allocation_protocol/group_allocation_request.py
       - name: Build candidate before running repository validators
         run: bash scripts/anonymous-command.sh uv build --out-dir "$RUNNER_TEMP/acl-candidate"
-      - name: Export the exact candidate contract for source reconciliation
-        run: python3 scripts/export_release_contract.py "$RUNNER_TEMP"/acl-candidate/*.whl --output "$RUNNER_TEMP/acl-candidate-contract"
+      - name: Verify the built candidate independently against the checked-out source
+        run: python3 scripts/verify_release_candidate.py "$RUNNER_TEMP"/acl-candidate/*.whl
       - name: Check exact candidate without replacing it
         env:
           RELEASE_CANDIDATE_DIR: ${{ runner.temp }}/acl-candidate
@@ -143,7 +143,7 @@ jobs:
           .venv/bin/python -m coverage report --fail-under=85 -m
       - name: Remove job-local preparation output
         if: always()
-        run: rm -rf -- .venv "$RUNNER_TEMP/acl-python" "$RUNNER_TEMP/acl-candidate" "$RUNNER_TEMP/acl-candidate-contract" "$RUNNER_TEMP/acl-prepared-evidence"
+        run: rm -rf -- .venv "$RUNNER_TEMP/acl-python" "$RUNNER_TEMP/acl-candidate" "$RUNNER_TEMP/acl-prepared-evidence"
   runtime-public:
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 25

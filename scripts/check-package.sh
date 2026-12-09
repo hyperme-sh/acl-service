@@ -23,20 +23,7 @@ fi
 # Validate the fresh candidate before running any source tests or installing code.
 distribution_hashes=$(cd "$scratch/dist" && sha256sum -- *.whl *.tar.gz)
 python3 scripts/verify_wheel.py "$scratch/dist"
-python3 scripts/export_release_contract.py "$scratch"/dist/*.whl --output "$scratch/contract"
-verify_declared_candidate() {
-  case "${VERIFY_RELEASE_CANDIDATE:-0}" in
-    0|1) ;;
-    *) echo 'VERIFY_RELEASE_CANDIDATE must be 0 or 1' >&2; return 2 ;;
-  esac
-  # Development wheels are new bytes. Historical qualification is not their candidate.
-  if [[ "${GITHUB_REF_TYPE:-}" != tag && "${VERIFY_RELEASE_CANDIDATE:-0}" != 1 ]]; then
-    return 0
-  fi
-  qualified_manifest=releases/candidate/release.json
-    python3 scripts/verify_release_candidate.py "$qualified_manifest" "$scratch/contract/contract.json" "$scratch/contract/evidence.json" acl-service
-}
-verify_declared_candidate
+python3 scripts/verify_release_candidate.py "$scratch"/dist/*.whl
 check_lock
 sync_environment
 if [[ -n "${RELEASE_CANDIDATE_DIR:-}" ]]; then
@@ -60,8 +47,8 @@ with tarfile.open(next((root / 'dist').glob('*.tar.gz'))) as archive:
 PY
 uv build --wheel "$scratch"/sdist/* --out-dir "$scratch/rebuilt"
 uv run --no-sync python scripts/verify_wheel.py "$scratch/rebuilt"
-python3 scripts/export_release_contract.py "$scratch"/rebuilt/*.whl --output "$scratch/rebuilt-contract"
-cmp "$scratch/contract/contract.json" "$scratch/rebuilt-contract/contract.json"
+python3 scripts/verify_release_candidate.py "$scratch"/rebuilt/*.whl
+cmp "$scratch"/dist/*.whl "$scratch"/rebuilt/*.whl
 uv pip install --no-config --python "$scratch/venv/bin/python" --no-deps --reinstall "$scratch"/rebuilt/*.whl
 (cd "$scratch" && "$scratch/venv/bin/python" -I -m pytest -c /dev/null -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests --junitxml="$scratch/sdist.xml")
 
@@ -71,6 +58,7 @@ uv pip install --no-config --python "$scratch/venv/bin/python" --no-deps --reins
 python3 scripts/verify-test-results.py "$scratch/source.xml" "$scratch/wheel.xml" "$scratch/sdist.xml"
 
 if [[ -n "${PREPARATION_EVIDENCE_DIR:-}" ]]; then
-  python3 scripts/export_release_contract.py "$scratch"/dist/*.whl --output "$PREPARATION_EVIDENCE_DIR"
+  mkdir -p "$PREPARATION_EVIDENCE_DIR"
+  python3 scripts/export_release_contract.py "$scratch"/dist/*.whl > "$PREPARATION_EVIDENCE_DIR/wheel.json"
   cp "$scratch/source.xml" "$scratch/wheel.xml" "$scratch/sdist.xml" "$PREPARATION_EVIDENCE_DIR/"
 fi

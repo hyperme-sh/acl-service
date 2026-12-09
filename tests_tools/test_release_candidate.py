@@ -1,38 +1,25 @@
-import hashlib
-import importlib.util
-import json
+"""The checked-out tag independently determines the qualified wheel contents."""
 from pathlib import Path
+import sys
+import zipfile
+
 import pytest
 
-spec = importlib.util.spec_from_file_location('verify_release_candidate', Path(__file__).resolve().parents[1] / 'scripts/verify_release_candidate.py')
-verifier = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(verifier)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from verify_release_candidate import verify
 
 
-def fixture(tmp_path):
-    contract = tmp_path / 'contract.json'; contract.write_text('{"real_api": "example test fixture"}\n')
-    sha = hashlib.sha256(contract.read_bytes()).hexdigest()
-    evidence = tmp_path / 'evidence.json'; evidence.write_text(json.dumps({'version': '0.24.0', 'wheel_sha256': 'a'*64, 'contract_sha256': sha}))
-    manifest = tmp_path / 'release.json'
-    data = {'schema_version': 1, 'line': '0.24', 'components': {'owner': {'version': '0.24.0', 'contract': 'contract.json', 'contract_sha256': sha, 'artifact': {'kind': 'package', 'sha256': 'a'*64, 'uri': 'urn:sha256:'+'a'*64}}}}
-    return manifest, contract, evidence, data
-
-
-def test_accepts_exact_built_candidate(tmp_path):
-    manifest, contract, evidence, data = fixture(tmp_path)
-    manifest.write_text(json.dumps(data))
-    verifier.verify(manifest, contract, evidence, 'owner')
-
-
-@pytest.mark.parametrize('change', ['version','artifact','contract','owner','line','uri'])
-def test_rejects_mismatched_candidate(tmp_path, change):
-    manifest, contract, evidence, data = fixture(tmp_path)
-    c = data['components']['owner']
-    if change == 'version': c['version'] = '0.24.1'
-    if change == 'artifact': c['artifact']['sha256'] = 'b'*64
-    if change == 'contract': c['contract_sha256'] = 'b'*64
-    if change == 'owner': data['components']['other'] = data['components'].pop('owner')
-    if change == 'line': data['line'] = '0.25'
-    if change == 'uri': c['artifact']['uri'] = 'https://example.invalid/unverified'
-    manifest.write_text(json.dumps(data))
-    with pytest.raises(ValueError): verifier.verify(manifest, contract, evidence, 'owner')
+def test_changed_tag_source_cannot_verify_the_same_wheel(tmp_path):
+    package = tmp_path / "src/acl_service"
+    package.mkdir(parents=True)
+    implementation = package / "__init__.py"
+    implementation.write_bytes(b"pass")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname="acl-service"\nversion="0.1.2"\n')
+    wheel = tmp_path / "acl_service-0.1.2-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("acl_service/__init__.py", b"pass")
+        archive.writestr("acl_service-0.1.2.dist-info/METADATA", "Name: acl-service\nVersion: 0.1.2\n")
+    assert verify(wheel, tmp_path)["version"] == "0.1.2"
+    implementation.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="Tagged package differs"):
+        verify(wheel, tmp_path)

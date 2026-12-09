@@ -1,11 +1,13 @@
 """Compare the qualified owner OCI runtime with its previously published API."""
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
 
-from runtime_baseline import github_bytes, require, version
+from runtime_baseline import require, version
+from verify_release_candidate import package_contract, verify_package_contract
 
 
 def equal_json(left, right):
@@ -141,24 +143,6 @@ def compare(previous, candidate, patch):
     require(compatible_openapi(previous, candidate), "The release changes an existing OpenAPI operation or schema")
 
 
-def package_contract(repository, revision, fetch=github_bytes):
-    base = f"repos/{repository}/contents/releases/candidate"
-    raw_header = "application/vnd.github.raw+json"
-    declaration = json.loads(fetch(f"{base}/release.json?ref={revision}", raw_header))
-    contract = declaration["components"]["acl-service"]
-    raw = fetch(f"{base}/contract.json?ref={revision}", raw_header)
-    require(contract["contract"] == "contract.json"
-            and hashlib.sha256(raw).hexdigest() == contract["contract_sha256"],
-            "ACL package contract differs from its tagged declaration")
-    return json.loads(raw)
-
-
-def verify_package_contract(declared, installed):
-    fields = ('packaged_file_sha256', 'requires_dist', 'requires_python')
-    require(installed == {field: declared[field] for field in fields},
-            "Tagged package contract differs from the qualified runtime")
-
-
 def compare_patch_contract(previous, candidate):
     require(previous == candidate, "Patch changed the accepted ACL package contract")
 
@@ -172,7 +156,9 @@ def main(repository, tag, revision, image, previous_tag, previous_revision, prev
     candidate_runtime = runtime_contract(image, repository, revision, include_package=True)
     require(candidate_runtime["package_version"] == tag.removeprefix("v"),
             "Installed package version differs from the requested OCI tag")
-    verify_package_contract(package_contract(repository, revision), candidate_runtime["package"])
+    tagged_version, declared_package = package_contract(Path(__file__).resolve().parents[1] / "tagged-source")
+    require(tagged_version == candidate_runtime["package_version"], "Tagged and installed package versions differ")
+    verify_package_contract(declared_package, candidate_runtime["package"])
     if not previous_tag:
         return
 

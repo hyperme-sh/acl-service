@@ -1,4 +1,4 @@
-name: Release contract tooling
+name: Qualified wheel integrity
 on:
   pull_request:
 permissions:
@@ -15,9 +15,9 @@ jobs:
         with:
           version: '0.11.26'
           python-version: '3.13'
-      - name: Test contract and candidate integrity without private dependencies
+      - name: Test wheel and runtime integrity without private dependencies
         run: |
-          env_dir="$RUNNER_TEMP/acl-release-contract"
+          env_dir="$RUNNER_TEMP/acl-wheel-integrity"
           uv venv --python 3.13 "$env_dir"
-          uv pip sync --python "$env_dir/bin/python" --no-build --require-hashes .github/requirements-release-contract.txt
+          uv pip sync --python "$env_dir/bin/python" --no-build --require-hashes .github/requirements-wheel-integrity.txt
           "$env_dir/bin/python" -m pytest -c /dev/null tests_tools
