@@ -232,7 +232,7 @@ def test_history_reader_detaches_nested_policy_and_tombstones(engine):
 def test_retired_es256_tombstone_survives_es384_snapshot(engine):
     signed = bundle()
     install(engine, signed)
-    old = json.loads((Path(__file__).parents[1] / 'admission' / 'fixture.json').read_bytes())['jwks']['keys'][0]
+    old = document()['jwks']['keys'][0]
     # Generator coordinates of the retired curve, unrelated to the active administrative key.
     key = ec.derive_private_key(1, ec.SECP256R1()).public_key().public_numbers()
     old = {**old, 'kid': 'retired', 'crv': 'P-256', 'alg': 'ES256',
