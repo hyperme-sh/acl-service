@@ -138,3 +138,30 @@ def test_cancel_capacity_is_partitioned_and_expires_for_the_authenticated_pair(t
     assert "other.test" not in state.network_cancel_slots
     assert client.post(path.format("third.test"), json=row).status_code == 200
     assert source.append.call_count == 2
+
+
+async def test_public_body_capacity_precedes_buffering_and_releases_on_disconnect(monkeypatch):
+    import asyncio
+    from acl_service.interfaces.api import network_history_routes as routes
+
+    app = FastAPI()
+    register_network_routes(app)
+    request = SimpleNamespace(app=app)
+    started = asyncio.Event()
+
+    async def stalled(_request):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(routes, "_read_record", stalled)
+    slots = asyncio.Semaphore(1)
+    active = asyncio.create_task(routes._record(request, slots))
+    await started.wait()
+    with pytest.raises(HTTPException) as busy:
+        await routes._record(request, slots)
+    assert busy.value.status_code == 429
+    assert not app.state.network_record_uploads.locked()
+    active.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await active
+    assert not slots.locked()

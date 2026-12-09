@@ -52,6 +52,9 @@ def register_network_routes(app):
     # Keep a public read from consuming the capacity used for an admin cancel.
     app.state.network_read_slots = asyncio.Semaphore(1)
     app.state.network_write_slots = asyncio.Semaphore(1)
+    app.state.network_genesis_uploads = asyncio.Semaphore(2)
+    app.state.network_record_uploads = asyncio.Semaphore(8)
+    app.state.network_upload_subjects = set()
     app.state.network_admin_checks = asyncio.Semaphore(4)
     app.state.network_check_subjects = set()
     app.state.network_cancel_slots = {}
@@ -59,7 +62,21 @@ def register_network_routes(app):
     app.include_router(router, prefix="/api/v1")
 
 
-async def _record(request):
+async def _record(request, slots, *, subject=None):
+    subjects = request.app.state.network_upload_subjects
+    if slots.locked() or (subject is not None and subject in subjects):
+        raise HTTPException(429, "Network record upload busy", headers={"Retry-After": "1"})
+    async with slots:
+        if subject is not None:
+            subjects.add(subject)
+        try:
+            return await _read_record(request)
+        finally:
+            if subject is not None:
+                subjects.discard(subject)
+
+
+async def _read_record(request):
     if (request.headers.get("content-type", "").split(";")[0].strip() != "application/json"
             or request.headers.get("content-encoding", "identity") != "identity"):
         raise HTTPException(415, "Expected uncompressed JSON")
@@ -146,14 +163,14 @@ async def recovery(principal: str, request: Request):
 @router.put("/{principal:path}/genesis")
 async def genesis(principal: str, request: Request):
     source = _source(principal, request)
-    return await _response(request, source.enroll, principal, await _record(request))
+    return await _response(request, source.enroll, principal, await _record(request, request.app.state.network_genesis_uploads))
 
 
 @router.post("/{principal:path}/records")
 async def admit(principal: str, request: Request, actor: AuthMeResponse = Depends(get_current_user)):
     source = _source(principal, request)
     check = partial(authorize_cancel, os.environ.get("ACL_MEMBERSHIP_USER_ORIGIN", ""), request.headers.get("authorization"))
-    record = await _record(request)
+    record = await _record(request, request.app.state.network_record_uploads, subject=actor.sub)
     if record.get("kind") == "network-cancel":
         subject = record.get("subject")
         if not subject or subject != actor.sub or not request.headers.get("authorization"):
