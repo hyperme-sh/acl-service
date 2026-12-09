@@ -54,7 +54,8 @@ def register_network_routes(app):
     app.state.network_write_slots = asyncio.Semaphore(1)
     app.state.network_admin_checks = asyncio.Semaphore(4)
     app.state.network_check_subjects = set()
-    app.state.network_cancel_slots = asyncio.Semaphore(1)
+    app.state.network_cancel_slots = {}
+    app.state.network_cancel_attempts = set()
     app.include_router(router, prefix="/api/v1")
 
 
@@ -86,7 +87,7 @@ def _source(principal, request):
     return request.app.state.network_history
 
 
-async def _run(slots, call, *args, active_subjects=None, subject=None):
+async def _run(slots, call, *args, active_subjects=None, subject=None, after_release=None):
     if slots.locked() or (active_subjects is not None and subject in active_subjects):
         raise HTTPException(429, "Network history busy")
     await slots.acquire()
@@ -97,6 +98,8 @@ async def _run(slots, call, *args, active_subjects=None, subject=None):
         if active_subjects is not None:
             active_subjects.discard(subject)
         slots.release()
+        if after_release is not None:
+            after_release()
 
     def finished(task):
         if not task.cancelled():
@@ -123,10 +126,9 @@ async def _run(slots, call, *args, active_subjects=None, subject=None):
     return body
 
 
-async def _response(request, call, *args, slots=None):
-    if slots is None:
-        state = request.app.state
-        slots = state.network_read_slots if request.method == "GET" else state.network_write_slots
+async def _response(request, call, *args):
+    state = request.app.state
+    slots = state.network_read_slots if request.method == "GET" else state.network_write_slots
     body = await _run(slots, call, *args)
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
@@ -160,6 +162,19 @@ async def admit(principal: str, request: Request, actor: AuthMeResponse = Depend
         # Admission rechecks membership under the journal lock before committing.
         await _run(request.app.state.network_admin_checks, check, principal, subject,
                    active_subjects=request.app.state.network_check_subjects, subject=actor.sub)
-        return await _response(request, source.append, principal, record, check,
-                               slots=request.app.state.network_cancel_slots)
+        state = request.app.state
+        attempt = (principal, actor.sub)
+        if attempt in state.network_cancel_attempts:
+            raise HTTPException(429, "Cancellation already attempted", headers={"Retry-After": "1"})
+        slots = state.network_cancel_slots.setdefault(principal, asyncio.Semaphore(1))
+        if slots.locked():
+            raise HTTPException(429, "Network cancellation busy")
+        # Only authorized pairs reach this limit. Both entries expire even if the HTTP
+        # reader disconnects while the database or native verifier is still running.
+        state.network_cancel_attempts.add(attempt)
+        def release_network():
+            state.network_cancel_slots.pop(principal, None)
+            asyncio.get_running_loop().call_later(1, state.network_cancel_attempts.discard, attempt)
+        body = await _run(slots, source.append, principal, record, check, after_release=release_network)
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
     return await _response(request, source.append, principal, record, check)

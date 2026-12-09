@@ -25,8 +25,8 @@ def transport():
         return SimpleNamespace(sub="current-admin")
 
     app.dependency_overrides[get_current_user] = actor
-    client = TestClient(app, headers={"authorization": "Bearer session"})
-    return client, source
+    with TestClient(app, headers={"authorization": "Bearer session"}) as client:
+        yield client, source
 
 
 def test_notice_checks_principal_and_reads_current_state(transport):
@@ -62,7 +62,7 @@ def test_signed_body_rejects_client_clock_and_authority_and_duplicate_fields(tra
     principal, record, _ = source.append.call_args.args
     assert (principal, record) == ("example.test", row)
     source.append.side_effect = NetworkHistoryUnavailable()
-    assert client.post(path, json={"record": row}).status_code == 503
+    assert client.post(path.replace("example.test", "other.test"), json={"record": row}).status_code == 503
     source.enroll.side_effect = HistoryConflict()
     assert client.put(path.replace("records", "genesis"), json={"record": {}}).status_code == 409
 
@@ -121,3 +121,20 @@ def test_admin_can_cancel_while_public_write_capacity_is_busy(transport, monkeyp
     client.app.state.network_check_subjects.add("current-admin")
     assert client.post(path, json=row, headers=headers).status_code == 429
     assert check.call_count == 2
+
+
+def test_cancel_capacity_is_partitioned_and_expires_for_the_authenticated_pair(transport, monkeypatch):
+    import asyncio
+    client, source = transport
+    state = client.app.state
+    state.network_cancel_slots["busy.test"] = asyncio.Semaphore(0)
+    monkeypatch.setattr("acl_service.interfaces.api.network_history_routes.authorize_cancel", lambda *_: None)
+    source.append.return_value = {"recovery": {"status": "cancelled"}}
+    row = {"record": {"kind": "network-cancel", "subject": "current-admin"}}
+    path = "/api/v1/acl/networks/{}/records"
+    assert client.post(path.format("busy.test"), json=row).status_code == 429
+    assert client.post(path.format("other.test"), json=row).status_code == 200
+    assert client.post(path.format("other.test"), json=row).headers["Retry-After"] == "1"
+    assert "other.test" not in state.network_cancel_slots
+    assert client.post(path.format("third.test"), json=row).status_code == 200
+    assert source.append.call_count == 2
