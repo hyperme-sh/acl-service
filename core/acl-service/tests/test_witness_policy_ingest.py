@@ -8,13 +8,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from acl_service.infrastructure import witness_policy_ingest as ingest
-from acl_service.infrastructure.witness_signer import WitnessRejected, P384_ORDER
+from acl_service.infrastructure.witness_signer import WitnessRejected, P256_ORDER
 from acl_service.infrastructure.witness_policy_repo import read_policy
 from acl_service import witness_policy_cli as cli
 from test_witness_policy_repo import engine, key  # noqa: F401
 from test_keyring_state_repo import state_url, state_engine  # noqa: F401
 
-ROOT_KEY = ec.derive_private_key(17, ec.SECP384R1())
+ROOT_KEY = ec.derive_private_key(17, ec.SECP256R1())
 AUDIENCE = "spanopticon-test"
 
 
@@ -26,8 +26,8 @@ def document():
 
 
 def sign(payload, root=ROOT_KEY):
-    r, s = utils.decode_dss_signature(root.sign(ingest.DOMAIN + payload, ec.ECDSA(hashes.SHA384())))
-    return r.to_bytes(48, "big") + min(s, P384_ORDER - s).to_bytes(48, "big")
+    r, s = utils.decode_dss_signature(root.sign(ingest.DOMAIN + payload, ec.ECDSA(hashes.SHA256())))
+    return r.to_bytes(32, "big") + min(s, P256_ORDER - s).to_bytes(32, "big")
 
 
 def bundle(value=None):
@@ -56,7 +56,7 @@ def test_verified_bundle_binds_all_policy_fields():
     with pytest.raises(WitnessRejected):
         verify(payload, signature, audience="another-deployment")
     with pytest.raises(WitnessRejected):
-        verify(payload, signature, root=ec.derive_private_key(18, ec.SECP384R1()).public_key())
+        verify(payload, signature, root=ec.derive_private_key(18, ec.SECP256R1()).public_key())
 
 
 @pytest.mark.parametrize("field,value", [
@@ -89,7 +89,7 @@ def test_strict_public_key_registry(mutation):
     if mutation == "private": jwk["d"] = "secret"
     elif mutation == "unknown": jwk["extra"] = "ignored?"
     elif mutation == "signing": jwk["key_ops"] = ["sign", "verify"]
-    elif mutation == "wrong-curve": jwk["crv"] = "P-256"
+    elif mutation == "wrong-curve": jwk["crv"] = "P-384"
     elif mutation == "duplicate-id": d["jwks"]["keys"].append(deepcopy(jwk))
     elif mutation == "duplicate-key": d["jwks"]["keys"].append({**jwk, "kid": "new-name"})
     elif mutation == "noncanonical-x": jwk["x"] += "="
@@ -109,10 +109,10 @@ def test_duplicate_json_members_and_oversize_rejected():
 
 def test_signature_is_compact_low_s_and_domain_bound():
     payload, signature = bundle()
-    high_s = signature[:48] + (P384_ORDER - int.from_bytes(signature[48:], "big")).to_bytes(48, "big")
-    der = ROOT_KEY.sign(payload, ec.ECDSA(hashes.SHA384()))
+    high_s = signature[:32] + (P256_ORDER - int.from_bytes(signature[32:], "big")).to_bytes(32, "big")
+    der = ROOT_KEY.sign(payload, ec.ECDSA(hashes.SHA256()))
     r, s = utils.decode_dss_signature(der)
-    wrong_domain = r.to_bytes(48, "big") + min(s, P384_ORDER-s).to_bytes(48, "big")
+    wrong_domain = r.to_bytes(32, "big") + min(s, P256_ORDER-s).to_bytes(32, "big")
     for invalid in [b"", signature[:-1], signature + b"x", b"\0" * 64, high_s, wrong_domain]:
         with pytest.raises(WitnessRejected):
             verify(payload, invalid)

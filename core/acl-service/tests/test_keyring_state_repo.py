@@ -138,7 +138,7 @@ def test_committed_state_survives_database_restart(require_docker):
             db.execute(text("CREATE ROLE controlplane; CREATE ROLE controlplane_app NOBYPASSRLS"))
         migrations.upgrade(str(engine.url.render_as_string(hide_password=False)), chains=["platform"])
         before = cas(engine, P, head=7, kind="recovery", expected_generation=0, payload=b"durable")
-        retired = WitnessKey("restart-test", 1000, 2000, ec.derive_private_key(7, ec.SECP384R1()).public_key())
+        retired = WitnessKey("restart-test", 1000, 2000, ec.derive_private_key(7, ec.SECP256R1()).public_key())
         install_verified_policy(engine, 1, [retired])
         policy = install_verified_policy(engine, 2, [])
         engine.dispose()

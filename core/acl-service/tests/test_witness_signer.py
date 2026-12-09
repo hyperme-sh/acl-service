@@ -7,12 +7,12 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from acl_service.infrastructure.witness_signer import (
-    MAX_INTEGER, P384_ORDER, WitnessKey, WitnessRejected, WitnessSigner, public_jwks,
+    MAX_INTEGER, P256_ORDER, WitnessKey, WitnessRejected, WitnessSigner, public_jwks,
 )
 
 
 def key(kid="test-key", start=1000, end=2000, scalar=7):
-    private = ec.derive_private_key(scalar, ec.SECP384R1())
+    private = ec.derive_private_key(scalar, ec.SECP256R1())
     return WitnessKey(kid, start, end, private.public_key()), private
 
 
@@ -26,17 +26,17 @@ def claims():
             "recordId": hashlib.sha256(b"witness publisher contract").hexdigest()}
 
 
-def test_compact_es384_signature_binds_claims_and_server_timestamps():
+def test_compact_es256_signature_binds_claims_and_server_timestamps():
     public, private = key()
     token = WitnessSigner(public, private, lambda: 1000).sign_verified(claims(), issued_at=1000)
     header, payload, signature = token.split(".")
-    assert json.loads(decode(header)) == {"alg": "ES384", "kid": "test-key", "typ": "JWT"}
+    assert json.loads(decode(header)) == {"alg": "ES256", "kid": "test-key", "typ": "JWT"}
     assert json.loads(decode(payload)) == {**claims(), "iat": 1000, "exp": 1900}
     raw = decode(signature)
-    assert len(raw) == 96
-    r, s = int.from_bytes(raw[:48], "big"), int.from_bytes(raw[48:], "big")
-    assert 0 < s <= P384_ORDER // 2
-    public.public_key.verify(utils.encode_dss_signature(r, s), (header + "." + payload).encode(), ec.ECDSA(hashes.SHA384()))
+    assert len(raw) == 64
+    r, s = int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")
+    assert 0 < s <= P256_ORDER // 2
+    public.public_key.verify(utils.encode_dss_signature(r, s), (header + "." + payload).encode(), ec.ECDSA(hashes.SHA256()))
 
 
 @pytest.mark.parametrize("now,issued,accepted", [
@@ -111,7 +111,7 @@ def test_wrong_curve_or_mismatched_private_key_rejected():
     with pytest.raises(WitnessRejected):
         WitnessSigner(public, key(scalar=8)[1])
     with pytest.raises(WitnessRejected):
-        WitnessKey("wrong-curve", 1000, 2000, ec.generate_private_key(ec.SECP256R1()).public_key())
+        WitnessKey("wrong-curve", 1000, 2000, ec.generate_private_key(ec.SECP384R1()).public_key())
 
 
 @pytest.mark.parametrize("extra", [{"iat": 1000}, {"exp": 1900}, {"number": float("nan")}, {"value": object()}])
@@ -139,8 +139,8 @@ def test_committed_interop_sample_matches_publisher_contract():
         header, payload, signature = token.split(".")
         assert json.loads(decode(payload)) == fixture["canonical"]
         raw = decode(signature)
-        r, s = int.from_bytes(raw[:48], "big"), int.from_bytes(raw[48:], "big")
-        assert 0 < s <= P384_ORDER // 2
-        public.public_key.verify(utils.encode_dss_signature(r, s), (header + "." + payload).encode(), ec.ECDSA(hashes.SHA384()))
+        r, s = int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")
+        assert 0 < s <= P256_ORDER // 2
+        public.public_key.verify(utils.encode_dss_signature(r, s), (header + "." + payload).encode(), ec.ECDSA(hashes.SHA256()))
     with pytest.raises(WitnessRejected):
         WitnessSigner(public, private, lambda: 1001).sign_verified(claims(), issued_at=1000)
