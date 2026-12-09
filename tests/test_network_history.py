@@ -73,6 +73,7 @@ def test_enrollment_retry_and_restore():
     restored.founders = {}
     restored.store.snapshot = deepcopy(source.store.snapshot)
     assert restored.current(NETWORK) == current
+    assert restored.enroll(NETWORK, GENESIS) == current
     assert current["entries"] == [{"record": row, "recordedAt": 10}]
     for invalid, error in ((dict(row, seq=3), HistoryConflict),
                            (dict(row, sig="different"), HistoryConflict),

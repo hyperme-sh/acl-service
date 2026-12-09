@@ -33,14 +33,18 @@ def test_notice_checks_principal_and_reads_current_state(transport):
     assert client.get(base + "example.test/recovery").status_code == 404
 
 
-def test_signed_body_rejects_client_clock_and_authority_and_duplicate_fields(transport):
+def test_signed_body_rejects_client_clock_and_authority_and_duplicate_fields(transport, monkeypatch):
     client, source = transport
     path = "/api/v1/acl/networks/example.test/records"
     assert client.post(path, json={"record": {}, "adminSigner": "mine"}).status_code == 422
     assert client.post(path, json={"record": {}, "recordedAt": 0}).status_code == 422
     assert client.post(path, content=b'{"record":{"v":1,"v":2}}', headers={"content-type":"application/json"}).status_code == 422
     source.append.assert_not_called()
-    row = {"kind": "network-cancel"}
+    row = {"kind": "network-cancel", "subject": "current-admin"}
+    assert client.post(path, json={"record": row}).status_code == 403
+    source.append.assert_not_called()
+    monkeypatch.setattr("acl_service.interfaces.api.network_history_routes.authorize_cancel", lambda *_: None)
+    client.headers.update({"authorization": "Bearer session"})
     source.append.side_effect = PermissionError()
     assert client.post(path, json={"record": row}).status_code == 403
     principal, record, _ = source.append.call_args.args
@@ -84,3 +88,20 @@ async def test_cancelled_reader_releases_slot_only_when_work_finishes(monkeypatc
     assert not app.state.network_write_slots.locked()
     finish.set()
     await asyncio.wait_for(app.state.network_read_slots.acquire(), timeout=1)
+
+
+def test_admin_can_cancel_while_public_write_capacity_is_busy(transport, monkeypatch):
+    import asyncio
+    client, source = transport
+    client.app.state.network_write_slots = asyncio.Semaphore(0)
+    source.append.return_value = {"recovery": {"status": "cancelled"}}
+    check = Mock(side_effect=[PermissionError(), None])
+    monkeypatch.setattr("acl_service.interfaces.api.network_history_routes.authorize_cancel", check)
+    path = "/api/v1/acl/networks/example.test/records"
+    row = {"record": {"kind": "network-cancel", "subject": "admin"}}
+    headers = {"authorization": "Bearer session"}
+    assert client.put(path.replace("records", "genesis"), json={"record": {}}).status_code == 429
+    assert client.post(path, json=row, headers=headers).status_code == 403
+    source.append.assert_not_called()
+    assert client.post(path, json=row, headers=headers).status_code == 200
+    source.append.assert_called_once()

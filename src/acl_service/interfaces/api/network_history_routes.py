@@ -49,6 +49,8 @@ def register_network_routes(app):
     # Keep a public read from consuming the capacity used for an admin cancel.
     app.state.network_read_slots = asyncio.Semaphore(1)
     app.state.network_write_slots = asyncio.Semaphore(1)
+    app.state.network_admin_checks = asyncio.Semaphore(4)
+    app.state.network_cancel_slots = asyncio.Semaphore(1)
     app.include_router(router, prefix="/api/v1")
 
 
@@ -80,9 +82,7 @@ def _source(principal, request):
     return request.app.state.network_history
 
 
-async def _response(request, call, *args):
-    state = request.app.state
-    slots = state.network_read_slots if request.method == "GET" else state.network_write_slots
+async def _run(slots, call, *args):
     if slots.locked():
         raise HTTPException(429, "Network history busy")
     await slots.acquire()
@@ -108,6 +108,14 @@ async def _response(request, call, *args):
         raise HTTPException(422, "Invalid network history") from None
     except (NetworkHistoryUnavailable, SQLAlchemyError):
         raise HTTPException(503, "Network history unavailable") from None
+    return body
+
+
+async def _response(request, call, *args, slots=None):
+    if slots is None:
+        state = request.app.state
+        slots = state.network_read_slots if request.method == "GET" else state.network_write_slots
+    body = await _run(slots, call, *args)
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
@@ -131,4 +139,14 @@ async def genesis(principal: str, request: Request):
 async def admit(principal: str, request: Request):
     source = _source(principal, request)
     check = partial(authorize_cancel, os.environ.get("ACL_MEMBERSHIP_USER_ORIGIN", ""), request.headers.get("authorization"))
-    return await _response(request, source.append, principal, await _record(request), check)
+    record = await _record(request)
+    if record.get("kind") == "network-cancel":
+        subject = record.get("subject")
+        if not isinstance(subject, str) or not subject or not request.headers.get("authorization"):
+            raise HTTPException(403, "Authenticated network admin required")
+        # Only a currently authorized caller can occupy the reserved cancellation worker.
+        # Admission rechecks membership under the journal lock before committing.
+        await _run(request.app.state.network_admin_checks, check, principal, subject)
+        return await _response(request, source.append, principal, record, check,
+                               slots=request.app.state.network_cancel_slots)
+    return await _response(request, source.append, principal, record, check)

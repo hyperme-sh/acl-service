@@ -64,10 +64,12 @@ class NetworkHistory:
 
     def enroll(self, principal, record):
         founder = self.founders.get(principal)
-        if founder is None:
-            raise NetworkNotEnrolled()
         with self.store.transaction(principal, write=True) as tx:
             held = tx.read()
+            if founder is None:
+                if held is None:
+                    raise NetworkNotEnrolled()
+                founder = held.founder
             if held is not None:
                 if held.founder != founder:
                     raise HistoryConflict("Network already enrolled with another founder")
