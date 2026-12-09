@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FyberLabs/SociACL
-          ref: e6d1d377f885eefc98ee171a9461c7c14d9f9705
+          ref: 39bbf00f28ccdb90d7d6e6aab215dd1c8b28647a
           path: sociacl-client
           persist-credentials: false
       - name: Exercise signed ciphertext HTTP writes with the pinned verifier

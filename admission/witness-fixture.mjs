@@ -25,7 +25,7 @@ export function witnessedAccounts() {
   const take=r=>{if(!r.ok)throw Error(r.reason);return r.value;};
   const sign=(bytes,n)=>take(signWithKeyring(scalar(n),bytes,pub(n)));
   const {jwks, jws} = witnessFixture(now);
-  
+
   const accounts=new Map([1,2,3].map(n=>{
    const principal=pub(n),epub=pub(n+10),issuedAt=now-60;
    const genesis={v:1,kind:'genesis-epub',principal,epub,issuedAt,
