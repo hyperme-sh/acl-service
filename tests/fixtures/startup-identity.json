@@ -42,10 +42,10 @@
       "hyperme.sh": true,
       "spanopticon": true
     },
-    "sea_public_key": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+    "sea_public_key": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
     "version": 1
   },
-  "binding_sha256": "e543505e5d6e4e4b3d42ca0e3cff7f81b483fb10aed3ebc140a730d3c71b8974",
+  "binding_sha256": "9a144c38e96d6e5104cac5825cd0542ad3c23159caffad9e098fa9d2500e4690",
   "owner": {
     "broker": {
       "audience": "startup-isolated",

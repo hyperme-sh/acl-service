@@ -49,17 +49,17 @@ def label(value):
 
 
 def sea_key(value):
-    if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}', value):
+    if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}', value):
         raise InvalidBinding()
     coordinates = []
     for part in value.split('.'):
-        raw = base64.urlsafe_b64decode(part + '=')
+        raw = base64.urlsafe_b64decode(part)
         if base64.urlsafe_b64encode(raw).decode().rstrip('=') != part:
             raise InvalidBinding()
         coordinates.append(int.from_bytes(raw, 'big'))
     x, y = coordinates
-    prime = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
-    b = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
+    prime = (1 << 384) - (1 << 128) - (1 << 96) + (1 << 32) - 1
+    b = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef
     if x >= prime or y >= prime or (y*y - (x*x*x - 3*x + b)) % prime:
         raise InvalidBinding()
 
