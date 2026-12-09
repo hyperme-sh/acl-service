@@ -1,3 +1,4 @@
+import {hasExactFields} from './field-set.mjs';
 import {authorizeAppObjectAppend, authorizeForumContributorAppend, requireCurrentParentOwner} from "./app-object-policy.mjs";
 import {enforceStatementQuota} from './statement-quota.mjs';
 // Uses the same authenticated identity contexts as recovery admission.
@@ -59,7 +60,7 @@ export function statementGraph(accounts, contextFor, now, graph) {
       genesisEpubBindings: [account.genesis]});
   }
   const parse = envelope => {
-    if (!envelope || Object.keys(envelope).sort().join() !== 'kind,record,soul') throw Error('bad-envelope');
+    if (!envelope || !hasExactFields(envelope, ['kind', 'record', 'soul'])) throw Error('bad-envelope');
     const {kind, record} = envelope;
     const parser = {object: parseObjectRecord, see: parseSeeGrant, post: parsePostGrant}[kind];
     if (!parser) throw Error('unsupported-acl');

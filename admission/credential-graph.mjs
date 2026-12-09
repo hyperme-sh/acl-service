@@ -1,3 +1,4 @@
+import {hasExactFields} from './field-set.mjs';
 import {parseEip55, parseOidcCredential, resolveStoreAccount, resolveWalletLinkNow,
   resolveOidcLinkNow, linkId} from 'sociacl-ids';
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
@@ -19,10 +20,10 @@ export function resolveCredentialPrincipals(credential, links, revocations, cont
 export function credentialGraph(accounts, contextFor, now, credential) {
   if (!credential || typeof credential !== 'object' || Array.isArray(credential)) throw Error('credential-required');
   if (credential.kind === 'wallet') {
-    if (Object.keys(credential).sort().join() !== 'address,kind') throw Error('credential-fields');
+    if (!hasExactFields(credential, ['address', 'kind'])) throw Error('credential-fields');
     take(parseEip55(credential.address));
   } else if (credential.kind === 'oidc') {
-    if (Object.keys(credential).sort().join() !== 'iss,kind,sub,tenant') throw Error('credential-fields');
+    if (!hasExactFields(credential, ['iss', 'kind', 'sub', 'tenant'])) throw Error('credential-fields');
     take(parseOidcCredential({iss:credential.iss, tenant:credential.tenant, sub:credential.sub}));
   } else throw Error('credential-kind');
   if (!Number.isSafeInteger(now) || now < 0 || accounts.size < 1 || accounts.size > 64) throw Error('authority-bound');

@@ -1,13 +1,17 @@
 import {historyState, linkId} from 'sociacl-ids';
 import {validateKeyring} from 'sociacl-ids/keyring';
+function hasExactFields(value, fields) {
+  return Object.keys(value).length === fields.length &&
+    fields.every(field => Object.prototype.propertyIsEnumerable.call(value, field));
+}
 const refused = () => {throw Error('transfer-authority-refused');};
 const same = (a,b) => stable(a) === stable(b);
 const stable = value => JSON.stringify(value, function(_,v) {
-  return v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v;
+  return v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort((a, b) => a < b ? -1 : a > b ? 1 : 0).map(k=>[k,v[k]])) : v;
 });
 
 function publicIdentity(value) {
-  if (!value || Object.keys(value).sort().join() !== 'epub,principal,pub,rotationSeq') refused();
+  if (!value || !hasExactFields(value, ['epub', 'principal', 'pub', 'rotationSeq'])) refused();
   const {principal,pub,epub,rotationSeq}=value;
   if (![principal,pub,epub].every(v=>typeof v==='string' && /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/.test(v))
       || !Number.isSafeInteger(rotationSeq) || rotationSeq<0 || rotationSeq>1024) refused();
@@ -16,7 +20,7 @@ function publicIdentity(value) {
 
 /** Requests carry public identities only. This adapter never sends keyring bytes. */
 export function createAuthority({scope, request, now = Date.now}) {
-  if (!scope || Object.keys(scope).sort().join() !== 'application,audience,destinationOrigin,sourceOrigin,tenant'
+  if (!scope || !hasExactFields(scope, ['application', 'audience', 'destinationOrigin', 'sourceOrigin', 'tenant'])
       || !Object.values(scope).every(v=>typeof v==='string' && v.length>0 && v.length<=512)) refused();
   scope = structuredClone(scope);
   const checkpoints = new Map();
@@ -29,7 +33,7 @@ export function createAuthority({scope, request, now = Date.now}) {
       const value = structuredClone(raw), time = now(), checkpoint = value.checkpoint;
       if (!same(value.scope, scope) || !same(value.identity, identity) || !same(value.binding, binding)
           || !Number.isSafeInteger(value.at) || value.at * 1000 > time
-          || !checkpoint || Object.keys(checkpoint).sort().join() !== 'revision,validUntil'
+          || !checkpoint || !hasExactFields(checkpoint, ['revision', 'validUntil'])
           || !/^[a-f0-9]{64}$/.test(checkpoint.revision) || !Number.isSafeInteger(checkpoint.validUntil)
           || checkpoint.validUntil <= time || checkpoint.validUntil > value.at * 1000 + 5000
           || (binding && checkpoint.validUntil > binding.expiresAt)) refused();
@@ -69,7 +73,7 @@ export function createAuthority({scope, request, now = Date.now}) {
     },
     async current(binding) {
       try {
-        if (!binding || Object.keys(binding).sort().join() !== 'expiresAt,identity,scope,session,transcript') refused();
+        if (!binding || !hasExactFields(binding, ['expiresAt', 'identity', 'scope', 'session', 'transcript'])) refused();
         binding={...binding,identity:publicIdentity(binding.identity)};
         if (!same(binding.scope, scope) || !Number.isSafeInteger(binding.expiresAt) || binding.expiresAt <= now()
             || ![binding.session,binding.transcript].every(v=>typeof v==='string' && /^[A-Za-z0-9_-]{43}$/.test(v))) refused();
