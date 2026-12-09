@@ -46,6 +46,7 @@
 !admission/group_owner_wrap_source.py
 !admission/credential_source.py
 !admission/credential-graph.mjs
+!admission/field-set.mjs
 
 !LICENSE
 !NOTICE
