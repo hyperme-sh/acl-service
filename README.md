@@ -328,7 +328,7 @@ Set `planePublicationOrigin` on the same tenant and service-subject binding.
 Tenant authorization for the Hypermesh control plane. This service stores
 per-tenant [Casbin](https://casbin.org/) policies and evaluates them over HTTP,
 and it keeps the SociACL witness, share, recovery, and keyring state those
-decisions depend on. The package is `acl-service` **0.1.3**. The application
+decisions depend on. The package is `acl-service` **0.1.0**. The application
 factory is `acl_service.app.create_app`. The process entry point is
 `python -m acl_service.main`.
 
@@ -446,7 +446,7 @@ dependencies are pinned in `pyproject.toml`:
 
 | Package | Requirement |
 | --- | --- |
-| `acl-service` | 0.1.3 |
+| `acl-service` | 0.1.0 |
 | `casbin` | >=1.36.0 |
 | `casbin-sqlalchemy-adapter` | >=1.4.0 |
 | `cryptography` | >=46.0.0 |
