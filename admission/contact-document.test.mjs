@@ -1,3 +1,4 @@
+import { witnessFixture } from './witness-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -9,14 +10,11 @@ const now=1700000060;
 const policy=JSON.parse(readFileSync(new URL('./fixture.json',import.meta.url))).policy;
 const scalar=n=>{const bytes=new Uint8Array(32);bytes[31]=n;return bytes;};
 const pub=n=>{const p=p256.getPublicKey(scalar(n),false);return Buffer.from(p.slice(1,33)).toString('base64url')+'.'+Buffer.from(p.slice(33)).toString('base64url');};
-const owner=pub(1),member=pub(2),outsider=pub(3),witness=pub(9);
+const owner=pub(1),member=pub(2),outsider=pub(3);
 const take=r=>{if(!r.ok)throw Error(r.reason);return r.value;};
 const sign=(bytes,n)=>take(signWithKeyring(scalar(n),bytes,pub(n)));
-const jws=claims=>{
- const body=Buffer.from(JSON.stringify({alg:'ES256',kid:'test',typ:'JWT'})).toString('base64url')+'.'+Buffer.from(JSON.stringify(claims)).toString('base64url');
- return body+'.'+Buffer.from(p256.sign(Buffer.from(body),scalar(9),{lowS:false})).toString('base64url');
-};
-const jwks={keys:[{kty:'EC',crv:'P-256',kid:'test',x:witness.slice(0,43),y:witness.slice(44),alg:'ES256',use:'sig',key_ops:['verify'],notBefore:0,notAfter:now+7200}]};
+const {jwks, jws} = witnessFixture(now);
+
 const accounts=new Map([1,2,3].map(n=>{
  const principal=pub(n),epub=pub(n+10),issuedAt=now-60;
  const genesis={v:1,kind:'genesis-epub',principal,epub,issuedAt,
