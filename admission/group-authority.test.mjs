@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {formatPrincipalKey,objectRecordBytes,signWithKeyring,historyState,linkId} from 'sociacl-ids';
 import {membershipAssentBytes,objectSetBytes,groupCancelBytes,membershipSoul,objectSetSoul} from 'sociacl/group';
 import {groupAuthority,groupObjectAuthority,groupPolicyAuthority,groupConsentAuthority,groupWithdrawalAuthority,groupCohortAuthority,groupMemberStateAuthority} from './group-authority.mjs';
-const {now, policy, scalar, pub, owner, member, outsider, take, sign, jwks, accounts, contextFor} = witnessedAccounts();
+const {now, scalar, pub, owner, member, outsider, take, sign, accounts, contextFor} = witnessedAccounts();
 const object='media_'+formatPrincipalKey(owner)+'_'+'ab'.repeat(16),set='set_'+formatPrincipalKey(owner)+'_'+'cd'.repeat(16);
 const objectRecord={object,owner,issuedAt:now};objectRecord.sig=sign(objectRecordBytes(objectRecord),1);
 const owned={kind:'object',soul:object,record:objectRecord};

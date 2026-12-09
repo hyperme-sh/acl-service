@@ -229,7 +229,8 @@ def test_history_reader_detaches_nested_policy_and_tombstones(engine):
         assert reread.jwks['keys']
         assert reread.history == before
 
-def test_retired_es256_tombstone_survives_es384_snapshot(engine):
+@pytest.mark.parametrize("removed", [True, False])
+def test_snapshot_rejects_es256_history(engine, removed):
     signed = bundle()
     install(engine, signed)
     old = document()['jwks']['keys'][0]
@@ -237,9 +238,6 @@ def test_retired_es256_tombstone_survives_es384_snapshot(engine):
     key = ec.derive_private_key(1, ec.SECP256R1()).public_key().public_numbers()
     old = {**old, 'kid': 'retired', 'crv': 'P-256', 'alg': 'ES256',
            'x': snapshots._b64(key.x.to_bytes(32, 'big')), 'y': snapshots._b64(key.y.to_bytes(32, 'big'))}
-    corrupt(engine, lambda row, history: history.update(retired={'jwk': old, 'removed': True}))
-    with snapshot(engine, signed) as result:
-        assert {'jwk': old, 'removed': True} in json.loads(result.state_json)['history']
-    corrupt(engine, lambda row, history: history['retired'].update(removed=False))
+    corrupt(engine, lambda row, history: history.update(retired={'jwk': old, 'removed': removed}))
     with pytest.raises(WitnessRejected), snapshot(engine, signed):
-        pytest.fail('retired curve accepted as an active key')
+        pytest.fail('P-256 key accepted in witness history')

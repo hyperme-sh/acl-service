@@ -88,17 +88,17 @@ def verify_policy(payload: bytes, signature: bytes, root_key, audience: str) -> 
         raise WitnessRejected() from None
 
 
-def _jwk_point(jwk, curve, alg, width):
+def _jwk_point(jwk):
     if (not isinstance(jwk, dict)
             or set(jwk) != {"kid", "kty", "crv", "alg", "use", "key_ops", "x", "y", "notBefore", "notAfter"}
-            or jwk["kty"] != "EC" or jwk["crv"] != ("P-384" if isinstance(curve, ec.SECP384R1) else "P-256") or jwk["alg"] != alg
+            or jwk["kty"] != "EC" or jwk["crv"] != "P-384" or jwk["alg"] != "ES384"
             or jwk["use"] != "sig" or jwk["key_ops"] != ["verify"]
             or not isinstance(jwk["kid"], str) or not 0 < len(jwk["kid"]) <= 128
             or not _integer(jwk["notBefore"]) or not _integer(jwk["notAfter"])
             or jwk["notBefore"] >= jwk["notAfter"]):
         raise WitnessRejected()
-    return ec.EllipticCurvePublicNumbers(_coordinate(jwk["x"], width),
-                                         _coordinate(jwk["y"], width), curve).public_key()
+    return ec.EllipticCurvePublicNumbers(_coordinate(jwk["x"], 64),
+                                         _coordinate(jwk["y"], 64), ec.SECP384R1()).public_key()
 
 
 def _parse_jwks(jwks, root_key) -> tuple[WitnessKey, ...]:
@@ -107,7 +107,7 @@ def _parse_jwks(jwks, root_key) -> tuple[WitnessKey, ...]:
         raise WitnessRejected()
     keys = []
     for jwk in jwks["keys"]:
-        public = _jwk_point(jwk, ec.SECP384R1(), "ES384", 64)
+        public = _jwk_point(jwk)
         if public.public_numbers() == root_key.public_numbers():
             raise WitnessRejected()  # Administrative and online witness keys are separate.
         keys.append(WitnessKey(jwk["kid"], jwk["notBefore"], jwk["notAfter"], public))

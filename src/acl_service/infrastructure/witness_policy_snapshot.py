@@ -13,10 +13,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Iterator
 
-from cryptography.hazmat.primitives.asymmetric import ec
-
 from acl_service.domain.witness_policy_reader import WitnessPolicyHistoryReader
-from acl_service.infrastructure.witness_policy_ingest import _jwk_point, _parse_jwks, verify_policy
+from acl_service.infrastructure.witness_policy_ingest import _parse_jwks, verify_policy
 from acl_service.infrastructure.witness_signer import WitnessRejected, public_jwks
 
 MAX_HISTORY = 1024
@@ -52,27 +50,15 @@ def _state(row, root_key, audience, verified) -> str:
         if row.revision != verified.revision or current != expected:
             raise WitnessRejected()
         history = []
-        modern_keys = []
-        retired_points = set()
         for kid, entry in row.history.items():
             if (not isinstance(entry, dict) or set(entry) != {"jwk", "removed"}
                     or type(entry["removed"]) is not bool or not isinstance(entry["jwk"], dict)
                     or entry["jwk"].get("kid") != kid):
                 raise WitnessRejected()
-            jwk = entry["jwk"]
-            if entry["removed"] and jwk.get("crv") == "P-256":
-                # Archive previously trusted material without enabling signature verification.
-                _jwk_point(jwk, ec.SECP256R1(), "ES256", 43)
-                identity = (jwk["x"], jwk["y"])
-                if identity in retired_points:
-                    raise WitnessRejected()
-                retired_points.add(identity)
-            else:
-                modern_keys.append(jwk)
             history.append(entry)
         # Validate removed keys too: material reuse, malformed points, old windows
         # and administrative-root reuse must never enter a signed checkpoint.
-        _parse_jwks({"keys": modern_keys}, root_key)
+        _parse_jwks({"keys": [entry["jwk"] for entry in history]}, root_key)
         live = sorted((entry["jwk"] for entry in history if not entry["removed"]), key=order)
         if live != current["keys"]:
             raise WitnessRejected()
