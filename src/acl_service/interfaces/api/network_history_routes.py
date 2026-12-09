@@ -1,10 +1,12 @@
 """Public signed network history and request-time recovery cancellation."""
 import asyncio
+import base64
 from functools import partial
 import json
 import os
 import re
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,11 +33,24 @@ def is_network_history_path(path, method):
     return ROUTE_METHODS.get(suffix) == method and PRINCIPAL.fullmatch(network) is not None
 
 
+def valid_founder_key(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}", value):
+        return False
+    x, y = value.split(".")
+    try:
+        ec.EllipticCurvePublicKey.from_encoded_point(
+            ec.SECP384R1(), b"\x04" + base64.urlsafe_b64decode(x) + base64.urlsafe_b64decode(y),
+        )
+    except ValueError:
+        return False
+    return True
+
+
 def load_network_history(engine):
     founders = json.loads(os.environ.get("ACL_NETWORK_FOUNDERS", "{}"), object_pairs_hook=_unique_fields)
     if not isinstance(founders, dict) or any(
         not PRINCIPAL.fullmatch(network)
-        or not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}", key)
+        or not valid_founder_key(key)
         for network, key in founders.items()
     ):
         raise ValueError("Expected network principals and founding public keys")
