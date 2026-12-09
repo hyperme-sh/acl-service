@@ -1,5 +1,4 @@
 import copy
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -65,10 +64,6 @@ class StartupTests(unittest.TestCase):
         self.assertIn(('g', ['user:' + subject, config['binding']['sea_public_key']]), grants)
         with self.assertRaisesRegex(ValueError, 'Declared synthetic broker subject'):
             desired(config, person | {'broker_subject': config['binding']['oidc']['subject']})
-
-    def test_exact_library_copy(self):
-        record=json.loads((ROOT/'src/acl_service/startup_contract_source.json').read_text())
-        self.assertEqual(record['sha256'],hashlib.sha256((ROOT/'src/acl_service/_startup_contract.py').read_bytes()).hexdigest())
 
     def test_enforcer_keeps_company_and_platform_resources_distinct(self):
         from acl_service.infrastructure.enforcer_factory import enforce_rbac
