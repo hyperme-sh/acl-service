@@ -10,6 +10,12 @@ and source revision. Patches also compare the installed package and admission
 files, including the native verifier and admission dependency declarations. An existing stable version can
 only be retried with the same qualified image.
 
+For the v0.1.1 to v0.1.3 transition, the four signed network-history routes
+may be added. Existing OpenAPI operations still undergo the normal comparison.
+The release checker matches both complete package and admission inventories
+to this pair of source revisions, including the native verifier. v0.1.2
+has no published stable OCI image. Other patch transitions retain byte equality.
+
 Consumers admit published version tags in their own release workflows.
 
 The publisher selects the retained image by the qualification run's tag,

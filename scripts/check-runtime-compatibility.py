@@ -130,7 +130,32 @@ print(json.dumps(result))
     return json.loads(exported.stdout)
 
 
-def compare(previous, candidate, patch):
+# Exact published baseline and reviewed network-history release. Inventory hashes
+# cover the complete package (including dependencies) and every admission file.
+RECOVERY_RELEASE = (
+    "v0.1.1", "2b5b91cae06a0c13f5ca3519e009591961211e53",
+    "v0.1.3", "5139dccc14076d26a403812e1532249d60ef6b8c",
+)
+RECOVERY_OPERATIONS = {
+    "/api/v1/acl/networks/{principal}/founder": {"get"},
+    "/api/v1/acl/networks/{principal}/recovery": {"get"},
+    "/api/v1/acl/networks/{principal}/genesis": {"put"},
+    "/api/v1/acl/networks/{principal}/records": {"post"},
+}
+RECOVERY_INVENTORIES = {
+    "package": ("d05f05ab81138c54cb33982432851d18d8135cfd8067010d9e8fd118dfedb028",
+                "a883623f1d691a7b69a4b9449aa9e79e0e88e1249bda00a715261af7268d7414"),
+    "admission": ("fa359ff5371c352fc7ff176a3604945727a3c705ad7ddd7cbf0f70a69f2485d4",
+                  "4af7d7443d20deb2bb4318ff1611072c3a0878b4657310c15f4acda37ddedb9c"),
+}
+
+
+def inventory_hash(value):
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def compare(previous, candidate, patch, *, recovery=False):
     for document in (previous, candidate):
         require(isinstance(document, dict) and isinstance(document.get("openapi"), str)
                 and isinstance(document.get("paths"), dict) and document["paths"]
@@ -138,8 +163,10 @@ def compare(previous, candidate, patch):
         document["info"].pop("version", None)
     if patch:
         new_paths = candidate["paths"].keys() - previous["paths"].keys()
-        require(all(path.startswith("/api/v1/internal/")
-                    for path in new_paths), "The patch adds a public API operation")
+        public = {path: set(candidate["paths"][path]) for path in new_paths
+                  if not path.startswith("/api/v1/internal/")}
+        require(public == (RECOVERY_OPERATIONS if recovery else {}),
+                "The patch adds a public API operation")
     require(compatible_openapi(previous, candidate), "The release changes an existing OpenAPI operation or schema")
 
 
@@ -165,8 +192,13 @@ def main(repository, tag, revision, image, previous_tag, previous_revision, prev
     patch = version(previous_tag)[:2] == version(tag)[:2]
     previous_runtime = runtime_contract(previous_image, repository, previous_revision,
                                         include_package=patch)
-    compare(previous_runtime["openapi"], candidate_runtime["openapi"], patch=patch)
-    if patch:
+    recovery = (previous_tag, previous_revision, tag, revision) == RECOVERY_RELEASE
+    compare(previous_runtime["openapi"], candidate_runtime["openapi"], patch=patch, recovery=recovery)
+    if recovery:
+        for component, expected in RECOVERY_INVENTORIES.items():
+            observed = (inventory_hash(previous_runtime[component]), inventory_hash(candidate_runtime[component]))
+            require(observed == expected, f"Unexpected {component} inventory in the recovery release")
+    elif patch:
         compare_patch_contract(previous_runtime["package"], candidate_runtime["package"])
         compare_admission_contract(previous_runtime["admission"], candidate_runtime["admission"])
 

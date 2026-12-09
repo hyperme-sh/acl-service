@@ -44,6 +44,25 @@ class StableBaselineTest(unittest.TestCase):
         assert 'needs.qualify.outputs.digest' in publish and 'sha256sum --check --status' in publish
         assert '$repository@$' not in workflow
 
+def test_recovery_release_only_admits_its_four_operations(monkeypatch):
+    from copy import deepcopy
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    spec = importlib.util.spec_from_file_location("acl_compat", root / "scripts/check-runtime-compatibility.py")
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    prior = {"info": {}, "openapi": "3.1.0", "paths": {"/health": {"get": {}}}}
+    candidate = deepcopy(prior)
+    for path, methods in policy.RECOVERY_OPERATIONS.items():
+        candidate["paths"][path] = {method: {} for method in methods}
+    policy.compare(prior, candidate, patch=True, recovery=True)
+    with unittest.TestCase().assertRaises(ValueError):
+        policy.compare(prior, candidate, patch=True)
+    candidate["paths"]["/api/v1/acl/networks/{principal}/genesis"]["delete"] = {}
+    with unittest.TestCase().assertRaises(ValueError):
+        policy.compare(prior, candidate, patch=True, recovery=True)
+
+
 if __name__ == "__main__":
     unittest.main()
 
