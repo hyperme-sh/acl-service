@@ -124,6 +124,8 @@ jobs:
         run: |
           PYTHONPATH=src "$RUNNER_TEMP/statement-coverage/bin/python" -m coverage run --branch --source=acl_service.domain.private_wrap_publication -m unittest discover -s tests -p test_private_wrap_publication.py
           "$RUNNER_TEMP/statement-coverage/bin/python" -m coverage report --fail-under=95 -m
+      - name: Network history wire adapter unit test
+        run: docker build --target network-contract .
       - name: Rust epoch verifier cross-language contract (CI only)
         run: |
           set -euo pipefail

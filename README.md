@@ -1,5 +1,43 @@
 # acl-service
 
+## Network genesis and recovery
+
+The ACL owner migration installs the enrolled history tables in the existing ACL
+database. For shared TEST PostgreSQL, Infra provides the existing migration
+role with ownership of the `acl_service` schema. The same role calls
+`acl_service.migrate.install_network_history(engine, runtime_role=...)` once
+per reconciliation. The runtime role receives access to the three history
+tables. A composed ACL app calls `attach_network_history(app, engine)` from
+`acl_service.interfaces.api.network_history_routes` with its runtime engine.
+The signing lane enrolls its signed record with
+`acl_service.network_genesis_cli.enroll_network_genesis(engine, principal, founder_key, record)`.
+Use `read_network_history(engine, principal)` from the same module to verify an
+enrolled or restored network. A repeat signing of identical genesis bytes under
+the same founder returns the originally enrolled record.
+The enrollment transaction stores the independently supplied founding public key
+and signed genesis together. Replicated state suffices to verify subsequent
+requests and restores. HTTP enrollment uses `ACL_NETWORK_FOUNDERS`, a JSON
+object mapping permitted network IDs to their independently trusted public keys
+in SociACL `x.y` format.
+`ACL_MEMBERSHIP_USER_ORIGIN` supplies the HTTPS origin for User's request-time
+network-admin decision.
+
+| Method | Route under `/api/v1/acl/networks/{principal}` | Behavior |
+| --- | --- | --- |
+| GET | `/founder` | Return the independently trusted public founder for Edge verification. The enrolled key takes precedence over first-enrollment configuration. |
+| PUT | `/genesis` | Verify and enroll `{"record": <signed network-genesis>}`. A valid signature over the same genesis returns its original stored history. |
+| POST | `/records` | Admit `{"record": <signed record>}` against the committed head. Forward the caller's bearer to User for a signed cancel. |
+| GET | `/recovery` | Read the current verified chain without credentials, including its pending, effective, cancelled or frozen recovery state. |
+
+Each success returns the verified principal, founding key, root key, policy, head
+sequence and ID, signed genesis, ordered entries and `recovery`. Entries retain
+the public admission time and, on a cancel, the signer authorized at admission.
+The recovery object supplies `recordedAt` and `endsAt` in Unix seconds for the
+public wait. ACL returns 404 before enrollment and 409 for a conflicting head.
+Records, admission facts and the head commit in the same database transaction.
+Back up and restore these tables together with the network.
+
+
 Wallet rotation requests and admitted records are bounded to 256 KiB, including
 the state lookup envelope, to accommodate 1,024 retained links and bounded proofs.
 Rotation attestations allow up to 128 KiB; other witness token limits are unchanged.
@@ -290,7 +328,7 @@ Set `planePublicationOrigin` on the same tenant and service-subject binding.
 Tenant authorization for the Hypermesh control plane. This service stores
 per-tenant [Casbin](https://casbin.org/) policies and evaluates them over HTTP,
 and it keeps the SociACL witness, share, recovery, and keyring state those
-decisions depend on. The package is `acl-service` **0.1.0**. The application
+decisions depend on. The package is `acl-service` **0.1.3**. The application
 factory is `acl_service.app.create_app`. The process entry point is
 `python -m acl_service.main`.
 

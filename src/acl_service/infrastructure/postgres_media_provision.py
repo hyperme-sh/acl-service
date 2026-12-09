@@ -7,6 +7,13 @@ from acl_service.infrastructure.postgres_history_store import PostgresHistorySto
 from uuid import UUID
 
 
+HISTORY_TABLES = (
+    'CREATE TABLE history_accounts (principal TEXT PRIMARY KEY, genesis BYTEA NOT NULL)',
+    'CREATE TABLE history_entries (principal TEXT NOT NULL REFERENCES history_accounts(principal), revision BIGINT NOT NULL CHECK(revision>0), entry BYTEA NOT NULL, PRIMARY KEY(principal,revision))',
+    'CREATE TABLE history_head_floors (principal TEXT PRIMARY KEY REFERENCES history_accounts(principal), head BIGINT NOT NULL CHECK(head>=0))',
+)
+
+
 def provision_empty_media_source(url, *, history_schema, checkpoint_schema, tenant, source,
                                  before_commit=None):
     """Create a new empty source, without identities, grants, keys or policy.
@@ -78,9 +85,7 @@ def _provision_empty_source(url, history_schema, checkpoint_schema, tenant, sour
                 db.execute(f'CREATE TABLE {prefix}source_marker (id INTEGER PRIMARY KEY CHECK(id=1), tenant TEXT NOT NULL, source TEXT NOT NULL, version INTEGER NOT NULL CHECK(version=1))')
                 db.execute(f'INSERT INTO {prefix}source_marker VALUES(1,?,?,1)', (tenant, source))
             for sql in (
-                'CREATE TABLE history_accounts (principal TEXT PRIMARY KEY, genesis BYTEA NOT NULL)',
-                'CREATE TABLE history_entries (principal TEXT NOT NULL REFERENCES history_accounts(principal), revision BIGINT NOT NULL CHECK(revision>0), entry BYTEA NOT NULL, PRIMARY KEY(principal,revision))',
-                'CREATE TABLE history_head_floors (principal TEXT PRIMARY KEY REFERENCES history_accounts(principal), head BIGINT NOT NULL CHECK(head>=0))',
+                *HISTORY_TABLES,
                 "CREATE TABLE history_ciphertext (principal TEXT NOT NULL REFERENCES history_accounts(principal), kind TEXT NOT NULL CHECK(kind IN ('recovery','wraps')), generation BIGINT NOT NULL CHECK(generation>0), payload BYTEA NOT NULL, PRIMARY KEY(principal,kind))",
                 'CREATE TABLE statement_tenant (id INTEGER PRIMARY KEY CHECK(id=1), tenant TEXT NOT NULL)',
                 'CREATE TABLE freshness.authority_checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), digest BYTEA NOT NULL)',

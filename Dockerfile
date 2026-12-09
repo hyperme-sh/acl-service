@@ -9,6 +9,8 @@ RUN revision=$(cat /tmp/sociacl-native.rev) \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "$revision" \
     && cargo build --release -p sociacl-c --locked
+COPY admission/network-history.rs /source/crates/sociacl-ids/src/bin/acl-network-history.rs
+RUN cargo build --locked --release -p sociacl-ids --bin acl-network-history
 # Preserve legal texts from dependencies already fetched for this native build.
 RUN mkdir -p /native-notices/cargo /native-notices/owner \
     && find /usr/local/cargo/registry/src -type f \( -iname '*license*' -o -iname '*licence*' -o -iname '*notice*' -o -iname 'copying*' \) -exec cp --parents '{}' /native-notices/cargo/ \; \
@@ -16,6 +18,9 @@ RUN mkdir -p /native-notices/cargo /native-notices/owner \
     && cp Cargo.lock /native-notices/Cargo.lock \
     && test -n "$(find /native-notices/owner -type f -print -quit)"
 
+
+FROM epoch-verifier AS network-contract
+RUN cargo test --locked --release -p sociacl-ids --bin acl-network-history
 
 FROM python:3.15-slim-bookworm AS epoch-contract
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -67,6 +72,7 @@ COPY --from=verifier /usr/local/bin/node /usr/local/bin/node
 RUN node --version
 COPY --from=verifier /opt/acl-admission /opt/acl-admission
 COPY --from=epoch-verifier /source/target/release/libsociacl.so /opt/acl-admission/libsociacl.so
+COPY --from=epoch-verifier /source/target/release/acl-network-history /opt/acl-admission/acl-network-history
 COPY --from=build /build/.venv /opt/venv
 COPY --from=build /notices /usr/share/acl-service/notices
 COPY --from=epoch-verifier /native-notices /usr/share/acl-service/notices/native

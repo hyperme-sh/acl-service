@@ -126,6 +126,7 @@ def create_app(
         app.state.async_engine = engine
         sync_eng = create_engine(sync_database_url(settings.database_url), pool_pre_ping=True)
         app.state.sync_engine = sync_eng
+        app.state.network_history = load_network_history(sync_eng)
         app.state.contact_lane_store = PostgresContactLaneStore(sync_eng)
         app.state.first_contact_store = PostgresFirstContactStore(sync_eng)
         app.state.policy_store = PostgresPolicyStore(sync_eng)
@@ -261,6 +262,8 @@ def create_app(
     app.state.statement_bindings = MappingProxyType(dict(statement_bindings)) if statement_bindings is not None else None
     app.state.statement_slots = asyncio.Semaphore(2)
     app.include_router(statement_router, prefix="/api/v1")
+    from acl_service.interfaces.api.network_history_routes import load_network_history, register_network_routes
+    register_network_routes(app)
     app.state.delegation_bindings = MappingProxyType(dict(delegation_bindings)) if delegation_bindings is not None else None
     # Both sources share the same bounded worker budget.
     app.state.delegation_slots = app.state.statement_slots
