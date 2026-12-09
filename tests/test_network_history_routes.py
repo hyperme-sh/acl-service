@@ -127,7 +127,7 @@ def test_cancel_capacity_is_partitioned_and_expires_for_the_authenticated_pair(t
     import asyncio
     client, source = transport
     state = client.app.state
-    state.network_cancel_slots["busy.test"] = asyncio.Semaphore(0)
+    state.network_cancel_networks.add("busy.test")
     monkeypatch.setattr("acl_service.interfaces.api.network_history_routes.authorize_cancel", lambda *_: None)
     source.append.return_value = {"recovery": {"status": "cancelled"}}
     row = {"record": {"kind": "network-cancel", "subject": "current-admin"}}
@@ -135,8 +135,15 @@ def test_cancel_capacity_is_partitioned_and_expires_for_the_authenticated_pair(t
     assert client.post(path.format("busy.test"), json=row).status_code == 429
     assert client.post(path.format("other.test"), json=row).status_code == 200
     assert client.post(path.format("other.test"), json=row).headers["Retry-After"] == "1"
-    assert "other.test" not in state.network_cancel_slots
+    assert "other.test" not in state.network_cancel_networks
     assert client.post(path.format("third.test"), json=row).status_code == 200
+    state.network_cancel_subjects.add("current-admin")
+    assert client.post(path.format("fourth.test"), json=row).status_code == 429
+    state.network_cancel_subjects.clear()
+    state.network_cancel_slots = asyncio.Semaphore(0)
+    assert client.post(path.format("fourth.test"), json=row).status_code == 429
+    assert "fourth.test" not in state.network_cancel_networks
+    assert not state.network_cancel_subjects
     assert source.append.call_count == 2
 
 

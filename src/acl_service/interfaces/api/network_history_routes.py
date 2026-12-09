@@ -57,7 +57,9 @@ def register_network_routes(app):
     app.state.network_upload_subjects = set()
     app.state.network_admin_checks = asyncio.Semaphore(4)
     app.state.network_check_subjects = set()
-    app.state.network_cancel_slots = {}
+    app.state.network_cancel_slots = asyncio.Semaphore(2)
+    app.state.network_cancel_networks = set()
+    app.state.network_cancel_subjects = set()
     app.state.network_cancel_attempts = set()
     app.include_router(router, prefix="/api/v1")
 
@@ -104,16 +106,16 @@ def _source(principal, request):
     return request.app.state.network_history
 
 
-async def _run(slots, call, *args, active_subjects=None, subject=None, after_release=None):
-    if slots.locked() or (active_subjects is not None and subject in active_subjects):
-        raise HTTPException(429, "Network history busy")
+async def _run(slots, call, *args, reservations=(), after_release=None):
+    if slots.locked() or any(key in active for active, key in reservations):
+        raise HTTPException(429, "Network history busy", headers={"Retry-After": "1"})
     await slots.acquire()
-    if active_subjects is not None:
-        active_subjects.add(subject)
+    for active, key in reservations:
+        active.add(key)
 
     def release():
-        if active_subjects is not None:
-            active_subjects.discard(subject)
+        for active, key in reservations:
+            active.discard(key)
         slots.release()
         if after_release is not None:
             after_release()
@@ -178,20 +180,20 @@ async def admit(principal: str, request: Request, actor: AuthMeResponse = Depend
         # Only a currently authorized caller can occupy the reserved cancellation worker.
         # Admission rechecks membership under the journal lock before committing.
         await _run(request.app.state.network_admin_checks, check, principal, subject,
-                   active_subjects=request.app.state.network_check_subjects, subject=actor.sub)
+                   reservations=((request.app.state.network_check_subjects, actor.sub),))
         state = request.app.state
         attempt = (principal, actor.sub)
         if attempt in state.network_cancel_attempts:
             raise HTTPException(429, "Cancellation already attempted", headers={"Retry-After": "1"})
-        slots = state.network_cancel_slots.setdefault(principal, asyncio.Semaphore(1))
-        if slots.locked():
-            raise HTTPException(429, "Network cancellation busy")
-        # Only authorized pairs reach this limit. Both entries expire even if the HTTP
-        # reader disconnects while the database or native verifier is still running.
-        state.network_cancel_attempts.add(attempt)
-        def release_network():
-            state.network_cancel_slots.pop(principal, None)
+        # An admin or a network can use one of the two reserved workers. Keep the
+        # reservations through completion even when the submitting client disconnects.
+        def start_cooldown():
+            state.network_cancel_attempts.add(attempt)
             asyncio.get_running_loop().call_later(1, state.network_cancel_attempts.discard, attempt)
-        body = await _run(slots, source.append, principal, record, check, after_release=release_network)
+
+        body = await _run(state.network_cancel_slots, source.append, principal, record, check,
+                          reservations=((state.network_cancel_networks, principal),
+                                        (state.network_cancel_subjects, actor.sub)),
+                          after_release=start_cooldown)
         return JSONResponse(body, headers={"Cache-Control": "no-store"})
     return await _response(request, source.append, principal, record, check)
