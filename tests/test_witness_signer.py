@@ -21,8 +21,9 @@ def decode(part):
 
 
 def claims():
-    jwk = key()[0].jwk()
-    return {"typ": "sociacl-acl-attest-v1", "principal": jwk["x"] + "." + jwk["y"],
+    # The attested account and the online witness are separate identities.
+    principal = "jlM7b6C_e0YluzBmfAH7YH75-LioD-9bMAYocDGHsqM.c-sdveAzGDZtBp-DpvWQAFPHNjPLBBshxV4ahsH0ALQ"
+    return {"typ": "sociacl-acl-attest-v1", "principal": principal,
             "recordId": hashlib.sha256(b"witness publisher contract").hexdigest()}
 
 
