@@ -5,21 +5,21 @@
       {
         "kid": "panopticon-test-only",
         "kty": "EC",
-        "crv": "P-256",
-        "alg": "ES256",
+        "crv": "P-384",
+        "alg": "ES384",
         "use": "sig",
         "key_ops": [
           "verify"
         ],
-        "x": "jlM7b6C_e0YluzBmfAH7YH75-LioD-9bMAYocDGHsqM",
-        "y": "c-sdveAzGDZtBp-DpvWQAFPHNjPLBBshxV4ahsH0ALQ",
+        "x": "KDwdc2XOR4jyn46_I07f_q1v6Zf76l_6LVjMnfp7HFCLBVJvVbnrsgQPBbSPttDh",
+        "y": "lHXJkGHkG4i6Uu_bjBaQRxph2GfteZcp2cks0B29IlYw2E7eMqePnmRmTNrFEu-M",
         "notBefore": 1000,
         "notAfter": 1001
       }
     ]
   },
   "input": {
-    "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InBhbm9wdGljb24tdGVzdC1vbmx5IiwidHlwIjoiSldUIn0.eyJleHAiOjE5MDAsImlhdCI6MTAwMCwicHJpbmNpcGFsIjoiamxNN2I2Q19lMFlsdXpCbWZBSDdZSDc1LUxpb0QtOWJNQVlvY0RHSHNxTS5jLXNkdmVBekdEWnRCcC1EcHZXUUFGUEhOalBMQkJzaHhWNGFoc0gwQUxRIiwicmVjb3JkSWQiOiI3MDAxY2ZiMTQ0NWM3ZmZlNDQ4MTk4MzI1NmYyNDljZDViNjA3ODNlNTk3YWYzMDY0YWZhYTQ5YWJlZjM5YWE0IiwidHlwIjoic29jaWFjbC1hY2wtYXR0ZXN0LXYxIn0.jIdi7ipxW8I0MqCei5oMmUaNlVQcFBxVKTAOJd19fYxPuoq-aDHDqxJrChCK7mQnw1qDlpHv3okp_FccRy4Grg",
+    "jws": "eyJhbGciOiJFUzM4NCIsImtpZCI6InBhbm9wdGljb24tdGVzdC1vbmx5IiwidHlwIjoiSldUIn0.eyJ0eXAiOiJzb2NpYWNsLWFjbC1hdHRlc3QtdjEiLCJwcmluY2lwYWwiOiJqbE03YjZDX2UwWWx1ekJtZkFIN1lINzUtTGlvRC05Yk1BWW9jREdIc3FNLmMtc2R2ZUF6R0RadEJwLURwdldRQUZQSE5qUExCQnNoeFY0YWhzSDBBTFEiLCJyZWNvcmRJZCI6IjcwMDFjZmIxNDQ1YzdmZmU0NDgxOTgzMjU2ZjI0OWNkNWI2MDc4M2U1OTdhZjMwNjRhZmFhNDlhYmVmMzlhYTQiLCJpYXQiOjEwMDAsImV4cCI6MTkwMH0.kSBt9pRK9Df8TFEhfrWe-BwF8xdSB3YagLk_YRbn9WsJwgUrZ5y-6Q6eyUIEa7GldIR4nBhQgBROE7X452DhFoZTf5hJW9jT8oFuhV6ynT3aT5lKvBqPVT07QXZ-YT9G",
     "issuedAt": 1000,
     "bytes": "7769746e657373207075626c697368657220636f6e7472616374"
   },

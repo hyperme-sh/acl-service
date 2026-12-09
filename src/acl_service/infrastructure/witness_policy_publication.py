@@ -44,7 +44,7 @@ class WitnessPolicyPublication:
         # Reload signed bytes on every request; never serve a cached last-good
         # bundle after the installed revision changes or the transport expires.
         payload = read_regular_file(self.payload_file, MAX_POLICY_BYTES)
-        signature = read_regular_file(self.signature_file, 64)
+        signature = read_regular_file(self.signature_file, 96)
         return export_signed_policy(reader, payload, signature, self.root_key, self.audience)
 
 
@@ -60,8 +60,8 @@ def load_publication(environ: Mapping[str, str] | None = None) -> WitnessPolicyP
         if not all(path.is_absolute() for path in (payload, signature, root_file)):
             raise ValueError("absolute paths required")
         root = load_pem_public_key(read_regular_file(root_file, 16384))
-        if not isinstance(root, ec.EllipticCurvePublicKey) or not isinstance(root.curve, ec.SECP256R1):
-            raise ValueError("P-256 public root required")
+        if not isinstance(root, ec.EllipticCurvePublicKey) or not isinstance(root.curve, ec.SECP384R1):
+            raise ValueError("P-384 public root required")
         return WitnessPolicyPublication(payload, signature, root, values[3])
     except Exception:
         # Startup errors must not include paths, PEM bytes or configuration values.

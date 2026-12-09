@@ -64,7 +64,7 @@ def _state(row, root_key, audience, verified) -> str:
             raise WitnessRejected()
         history.sort(key=lambda entry: order(entry["jwk"]))
         point = root_key.public_numbers()
-        root = _b64(point.x.to_bytes(32, "big")) + "." + _b64(point.y.to_bytes(32, "big"))
+        root = _b64(point.x.to_bytes(48, "big")) + "." + _b64(point.y.to_bytes(48, "big"))
         result = _json({"type": "sociacl-witness-policy-state-v1", "root": root,
                         "audience": audience, "revision": verified.revision,
                         "jwks": current, "history": history})

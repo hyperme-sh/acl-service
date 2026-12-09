@@ -32,6 +32,7 @@ CMD ["python", "-m", "unittest", "-v", "test_epoch_native"]
 FROM node:26.14.0-bookworm-slim AS verifier
 WORKDIR /opt/acl-admission
 COPY admission/package.json admission/package-lock.json ./
+COPY admission/vendor/sociacl-ids-0.11.7.tgz admission/vendor/sociacl-0.1.0.tgz ./vendor/
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY scripts/prepare_node_notices.mjs /tmp/prepare_node_notices.mjs
 COPY notices/npm /tmp/npm-notices

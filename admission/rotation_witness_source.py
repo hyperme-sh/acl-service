@@ -34,11 +34,11 @@ class RotationWitnessSource:
             if signing_policy is None or signing_policy.jwks != policy['trust']['jwks']:
                 raise AdmissionRejected('rotation signing policy mismatch')
             jwk = next((key for key in signing_policy.jwks['keys'] if key['kid'] == self.kid), None)
-            if jwk is None:
+            if jwk is None or jwk.get("crv") != "P-384" or jwk.get("alg") != "ES384":
                 raise AdmissionRejected('rotation signer unavailable')
             def coordinate(value):
                 return int.from_bytes(base64.urlsafe_b64decode(value+'='*(-len(value)%4)), 'big')
-            public = ec.EllipticCurvePublicNumbers(coordinate(jwk['x']), coordinate(jwk['y']), ec.SECP256R1()).public_key()
+            public = ec.EllipticCurvePublicNumbers(coordinate(jwk['x']), coordinate(jwk['y']), ec.SECP384R1()).public_key()
             key = WitnessKey(self.kid, jwk['notBefore'], jwk['notAfter'], public)
             signer = WitnessSigner(key, self.private_key, clock=lambda: int(self.clock()))
             with self.store._transaction(write=True, before_commit=guard) as db:

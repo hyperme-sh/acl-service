@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from acl_service.infrastructure.witness_policy_snapshot import locked_complete_policy_snapshot
-from acl_service.infrastructure.witness_signer import MAX_INTEGER, P256_ORDER, WitnessRejected
+from acl_service.infrastructure.witness_signer import MAX_INTEGER, P384_ORDER, WitnessRejected
 
 DOMAIN = b"sociacl-witness-checkpoint-v1\n"
 MAX_PAYLOAD_BYTES = 2105344
@@ -61,9 +61,9 @@ def _sample(clock, monotonic):
 
 
 def _sign_payload(private_key, payload):
-    der = private_key.sign(DOMAIN + payload, ec.ECDSA(hashes.SHA256()))
+    der = private_key.sign(DOMAIN + payload, ec.ECDSA(hashes.SHA384()))
     r, s = utils.decode_dss_signature(der)
-    return r.to_bytes(32, "big") + min(s, P256_ORDER - s).to_bytes(32, "big")
+    return r.to_bytes(48, "big") + min(s, P384_ORDER - s).to_bytes(48, "big")
 
 
 def sign_checkpoint_for_verified_refresh(
@@ -87,7 +87,7 @@ def sign_checkpoint_for_verified_refresh(
     """
     try:
         if (not isinstance(management_private_key, ec.EllipticCurvePrivateKey)
-                or not isinstance(management_private_key.curve, ec.SECP256R1)
+                or not isinstance(management_private_key.curve, ec.SECP384R1)
                 or not isinstance(continuity, CheckpointContinuity)
                 or type(continuity.root_epoch) is not int or not 1 <= continuity.root_epoch <= MAX_INTEGER
                 or type(continuity.state_sha256) is not bytes or len(continuity.state_sha256) != 32
@@ -100,7 +100,7 @@ def sign_checkpoint_for_verified_refresh(
             raise WitnessRejected()
         initial_time, initial_elapsed = _sample(clock, monotonic)
         management_point = management_private_key.public_key().public_numbers()
-        management_root = _b64(management_point.x.to_bytes(32, 'big')) + '.' + _b64(management_point.y.to_bytes(32, 'big'))
+        management_root = _b64(management_point.x.to_bytes(48, 'big')) + '.' + _b64(management_point.y.to_bytes(48, 'big'))
         with locked_complete_policy_snapshot(policy_reader, policy_payload, policy_signature, policy_root, audience) as snapshot:
             state = json.loads(snapshot.state_json)
             if (state['root'] == management_root

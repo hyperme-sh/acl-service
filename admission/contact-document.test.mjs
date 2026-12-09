@@ -1,31 +1,10 @@
+import { witnessedAccounts } from './witness-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {p256} from '@noble/curves/nist.js';
-import {lengthPrefixed,signWithKeyring,historyState} from 'sociacl-ids';
+import {lengthPrefixed} from 'sociacl-ids';
 import {contactDocument} from './contact-document.mjs';
-const now=1700000060;
-const policy=JSON.parse(readFileSync(new URL('./fixture.json',import.meta.url))).policy;
-const scalar=n=>{const bytes=new Uint8Array(32);bytes[31]=n;return bytes;};
-const pub=n=>{const p=p256.getPublicKey(scalar(n),false);return Buffer.from(p.slice(1,33)).toString('base64url')+'.'+Buffer.from(p.slice(33)).toString('base64url');};
-const owner=pub(1),member=pub(2),outsider=pub(3),witness=pub(9);
-const take=r=>{if(!r.ok)throw Error(r.reason);return r.value;};
-const sign=(bytes,n)=>take(signWithKeyring(scalar(n),bytes,pub(n)));
-const jws=claims=>{
- const body=Buffer.from(JSON.stringify({alg:'ES256',kid:'test',typ:'JWT'})).toString('base64url')+'.'+Buffer.from(JSON.stringify(claims)).toString('base64url');
- return body+'.'+Buffer.from(p256.sign(Buffer.from(body),scalar(9),{lowS:false})).toString('base64url');
-};
-const jwks={keys:[{kty:'EC',crv:'P-256',kid:'test',x:witness.slice(0,43),y:witness.slice(44),alg:'ES256',use:'sig',key_ops:['verify'],notBefore:0,notAfter:now+7200}]};
-const accounts=new Map([1,2,3].map(n=>{
- const principal=pub(n),epub=pub(n+10),issuedAt=now-60;
- const genesis={v:1,kind:'genesis-epub',principal,epub,issuedAt,
-  keySig:sign(take(lengthPrefixed(['sociacl-genesis-epub-v1',principal,epub,String(issuedAt)])),n),
-  attest:jws({typ:'sociacl-genesis-epub-attest-v1',principal,epub,iat:issuedAt,exp:now+600})};
- return [principal,{principal,genesis,rotations:[],entries:[],links:new Map(),ownRevokes:[]}];
-}));
-const contextFor=account=>({jwks,policy,pinnedIss:new Set(),links:account.links,revocations:[],genesisEpubBindings:[account.genesis],now,
- history:(principal,from,until)=>accounts.has(principal)?{ok:true,value:historyState(principal,[],from,until)}:{ok:false,reason:'missing-history'}});
+const {now, owner, member, take, sign, accounts, contextFor} = witnessedAccounts();
 
 const base=()=>({action:'write',owner,tenant:'tenant',source:'source',kind:'vault',revision:0,fence:'ef'.repeat(32),payload:Buffer.alloc(28,1).toString('base64')});
 function signed(input=base(),key=1) {

@@ -77,7 +77,7 @@ def test_bad_configuration_fails_startup_without_details(tmp_path, monkeypatch, 
     if case == 'missing-root': paths[2].unlink()
     if case == 'private-root': paths[2].write_bytes(ROOT_KEY.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    if case == 'wrong-curve': paths[2].write_bytes(ec.generate_private_key(ec.SECP384R1()).public_key().public_bytes(
+    if case == 'wrong-curve': paths[2].write_bytes(ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     if case == 'oversized-root': paths[2].write_bytes(b'x' * 16385)
     with pytest.raises(RuntimeError, match='^Invalid witness policy publication configuration$'):
@@ -127,12 +127,12 @@ def test_unavailable_or_untrusted_artifact_never_served(engine, tmp_path, monkey
         if case == 'wrong-audience': d['audience'] = 'attacker'
         payload, signature = bundle(d); paths[0].write_bytes(payload); paths[1].write_bytes(signature)
     if case == 'wrong-root':
-        paths[2].write_bytes(ec.derive_private_key(18, ec.SECP256R1()).public_key().public_bytes(
+        paths[2].write_bytes(ec.derive_private_key(18, ec.SECP384R1()).public_key().public_bytes(
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     if case == 'bad-signature': paths[1].write_bytes(b'\0' * 64)
     if case == 'missing-file': paths[0].unlink()
     if case == 'oversized-payload': paths[0].write_bytes(b'x' * (ingest.MAX_POLICY_BYTES + 1))
-    if case == 'oversized-signature': paths[1].write_bytes(b'x' * 65)
+    if case == 'oversized-signature': paths[1].write_bytes(b'x' * 97)
     http = client(None if case == 'database' else engine, load_publication())
     unavailable(http.get(PUBLIC_POLICY_PATH))
     assert read_policy(engine) == before
@@ -214,7 +214,7 @@ def test_root_is_pinned_until_application_restart(engine, tmp_path, monkeypatch)
     payload, signature, paths = configure(tmp_path, monkeypatch)
     installed(engine, (payload, signature))
     http = client(engine, load_publication())
-    other = ec.derive_private_key(18, ec.SECP256R1())
+    other = ec.derive_private_key(18, ec.SECP384R1())
     paths[2].write_bytes(other.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     paths[1].write_bytes(sign(payload, other))

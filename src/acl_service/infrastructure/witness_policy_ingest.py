@@ -11,7 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
-from acl_service.infrastructure.witness_signer import MAX_INTEGER, P256_ORDER, WitnessKey, WitnessRejected, public_jwks
+from acl_service.infrastructure.witness_signer import MAX_INTEGER, P384_ORDER, WitnessKey, WitnessRejected, public_jwks
 from acl_service.domain.witness_policy_writer import WitnessPolicyWriter
 
 DOMAIN = b"sociacl-witness-policy-v1\n"
@@ -32,8 +32,8 @@ def _integer(value):
     return type(value) is int and 0 <= value <= MAX_INTEGER
 
 
-def _coordinate(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+def _coordinate(value, width=64):
+    if not isinstance(value, str) or len(value) != width or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         raise WitnessRejected()
     raw = base64.urlsafe_b64decode(value + "=")
     if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != value:
@@ -55,22 +55,22 @@ class VerifiedPolicy:
 
 
 def verify_policy(payload: bytes, signature: bytes, root_key, audience: str) -> VerifiedPolicy:
-    """Verify exact file bytes with an independently provisioned P-256 root.
+    """Verify exact file bytes with an independently provisioned P-384 root.
 
     No root discovery, network fetch, algorithm negotiation or client clock input.
-    Signature is compact low-S ES256 over DOMAIN followed by the raw UTF-8 file.
+    Signature is compact low-S ES384 over DOMAIN followed by the raw UTF-8 file.
     """
     if (not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_POLICY_BYTES
-            or not isinstance(signature, bytes) or len(signature) != 64
+            or not isinstance(signature, bytes) or len(signature) != 96
             or not isinstance(root_key, ec.EllipticCurvePublicKey)
-            or not isinstance(root_key.curve, ec.SECP256R1)
+            or not isinstance(root_key.curve, ec.SECP384R1)
             or not isinstance(audience, str) or not audience):
         raise WitnessRejected()
-    r, s = int.from_bytes(signature[:32], "big"), int.from_bytes(signature[32:], "big")
-    if not 0 < r < P256_ORDER or not 0 < s <= P256_ORDER // 2:
+    r, s = int.from_bytes(signature[:48], "big"), int.from_bytes(signature[48:], "big")
+    if not 0 < r < P384_ORDER or not 0 < s <= P384_ORDER // 2:
         raise WitnessRejected()
     try:
-        root_key.verify(utils.encode_dss_signature(r, s), DOMAIN + payload, ec.ECDSA(hashes.SHA256()))
+        root_key.verify(utils.encode_dss_signature(r, s), DOMAIN + payload, ec.ECDSA(hashes.SHA384()))
         document = json.loads(payload.decode("utf-8"), object_pairs_hook=_object)
         if (not isinstance(document, dict)
                 or set(document) != {"type", "audience", "revision", "issuedAt", "expiresAt", "jwks"}
@@ -88,18 +88,26 @@ def verify_policy(payload: bytes, signature: bytes, root_key, audience: str) -> 
         raise WitnessRejected() from None
 
 
+def _jwk_point(jwk):
+    if (not isinstance(jwk, dict)
+            or set(jwk) != {"kid", "kty", "crv", "alg", "use", "key_ops", "x", "y", "notBefore", "notAfter"}
+            or jwk["kty"] != "EC" or jwk["crv"] != "P-384" or jwk["alg"] != "ES384"
+            or jwk["use"] != "sig" or jwk["key_ops"] != ["verify"]
+            or not isinstance(jwk["kid"], str) or not 0 < len(jwk["kid"]) <= 128
+            or not _integer(jwk["notBefore"]) or not _integer(jwk["notAfter"])
+            or jwk["notBefore"] >= jwk["notAfter"]):
+        raise WitnessRejected()
+    return ec.EllipticCurvePublicNumbers(_coordinate(jwk["x"], 64),
+                                         _coordinate(jwk["y"], 64), ec.SECP384R1()).public_key()
+
+
 def _parse_jwks(jwks, root_key) -> tuple[WitnessKey, ...]:
     """Validate public policy/history keys against the independently pinned root."""
     if not isinstance(jwks, dict) or set(jwks) != {"keys"} or not isinstance(jwks["keys"], list):
         raise WitnessRejected()
     keys = []
     for jwk in jwks["keys"]:
-        if (not isinstance(jwk, dict)
-                or set(jwk) != {"kid", "kty", "crv", "alg", "use", "key_ops", "x", "y", "notBefore", "notAfter"}
-                or jwk["kty"] != "EC" or jwk["crv"] != "P-256" or jwk["alg"] != "ES256"
-                or jwk["use"] != "sig" or jwk["key_ops"] != ["verify"]):
-            raise WitnessRejected()
-        public = ec.EllipticCurvePublicNumbers(_coordinate(jwk["x"]), _coordinate(jwk["y"]), ec.SECP256R1()).public_key()
+        public = _jwk_point(jwk)
         if public.public_numbers() == root_key.public_numbers():
             raise WitnessRejected()  # Administrative and online witness keys are separate.
         keys.append(WitnessKey(jwk["kid"], jwk["notBefore"], jwk["notAfter"], public))

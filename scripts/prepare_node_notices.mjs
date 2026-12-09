@@ -7,12 +7,15 @@ const output = process.argv[3];
 const rows = [];
 const supplements = process.argv[4];
 const lock = JSON.parse(fs.readFileSync('package-lock.json'));
-for (const name of fs.readdirSync(supplements)) {
-  const source = path.join(supplements,name);
+for (const directory of fs.readdirSync(supplements)) {
+  const source = path.join(supplements,directory);
   const record = JSON.parse(fs.readFileSync(path.join(source,'source.json')));
+  const name = record.name;
+  const expectedDirectory = name.startsWith('@') ? name.slice(1).replace('/', '-') : name;
+  if (expectedDirectory !== directory) throw new Error('npm supplement name changed: '+directory);
   const pkg = JSON.parse(fs.readFileSync(path.join(root,name,'package.json')));
   const data = fs.readFileSync(path.join(source,'LICENSE'));
-  if (record.name !== name || record.version !== pkg.version || record.resolved !== lock.packages['node_modules/'+name].resolved || record.sha256 !== crypto.createHash('sha256').update(data).digest('hex')) throw new Error('npm supplement changed: '+name);
+  if (pkg.name !== name || record.version !== pkg.version || record.resolved !== lock.packages['node_modules/'+name].resolved || record.sha256 !== crypto.createHash('sha256').update(data).digest('hex')) throw new Error('npm supplement changed: '+name);
   fs.copyFileSync(path.join(source,'LICENSE'),path.join(root,name,'LICENSE.upstream'));
 }
 
