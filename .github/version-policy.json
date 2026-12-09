@@ -46,7 +46,7 @@
     "hypermesh-gateway-service": "0.1.0",
     "controlplane-api": "0.23.0",
     "controlplane-legacy-auth-bridge": "0.1.0",
-    "controlplane-identity": "0.15.0",
+    "controlplane-identity": "0.16.1",
     "hypermesh-orchestrator": "0.1.0",
     "hypermesh": "0.1.0",
     "controlplane-keycloak-checks": "0.1.0",
