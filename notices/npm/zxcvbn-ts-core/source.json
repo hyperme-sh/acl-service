@@ -1,0 +1,7 @@
+{
+  "name": "@zxcvbn-ts/core",
+  "version": "4.3.0",
+  "resolved": "https://registry.npmjs.org/@zxcvbn-ts/core/-/core-4.3.0.tgz",
+  "sha256": "c376f457b9569b2a88506f78fe420511a3ca3be5819b69dda405b988b784735f",
+  "licenseSource": "https://github.com/zxcvbn-ts/zxcvbn/blob/f85444e5abd102b197bd2959880766de8dbaab3e/LICENSE.txt"
+}
