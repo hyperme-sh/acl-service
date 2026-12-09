@@ -1,3 +1,4 @@
+import {hasExactFields} from './field-set.mjs';
 import {resolveStoreAccount,objectPrincipal,parseObjectRecord} from 'sociacl-ids';
 import {putObject} from 'sociacl/gun';
 import {MemoryGroupGraph,parseMembershipAssent,parseObjectSet,parseGroupCancel,
@@ -6,7 +7,7 @@ const take=result=>{if(!result.ok)throw Error(result.reason);return result.value
 
 /** Pure projection from protected rows and authenticated histories. No grants or writes. */
 function admittedGroupGraph(accounts,contextFor,now,input) {
-  if(!Number.isSafeInteger(now)||now<0||!input||Object.keys(input).sort().join()!=='object,predicate,rows,set' ||
+  if(!Number.isSafeInteger(now)||now<0||!input||!hasExactFields(input, ['object', 'predicate', 'rows', 'set']) ||
       !['same-group','named-circle'].includes(input.predicate)||typeof input.object!=='string'||!input.object.startsWith('media_')||
       typeof input.set!=='string'||!input.set.startsWith('set_')||!Array.isArray(input.rows)||input.rows.length>1024||
       Buffer.byteLength(JSON.stringify(input))>4*1024*1024||!accounts.size||accounts.size>64)throw Error('invalid-group-input');
@@ -23,7 +24,7 @@ function admittedGroupGraph(accounts,contextFor,now,input) {
     return {ctx:contextFor(account,now),rotations:principal=>accounts.get(principal)?.rotations};
   };
   for(const envelope of input.rows) {
-    if(!envelope||Object.keys(envelope).sort().join()!=='kind,record,soul')throw Error('invalid-group-envelope');
+    if(!envelope||!hasExactFields(envelope, ['kind', 'record', 'soul']))throw Error('invalid-group-envelope');
     const {kind,record,soul}=envelope;
     let row,signer,address,admit;
     if(kind==='object') {
@@ -55,7 +56,7 @@ function membersOf(accounts,now,graph,object,set,predicate) {
   return [...accounts.keys()].filter(principal=>{
     const result=checkGroupPresentation(graph,set,object,principal,{stated:1,from:0,until:Number.MAX_SAFE_INTEGER},now,null,null);
     return result.allowed&&result.reason===predicate;
-  }).sort();
+  }).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
 
 export function groupAuthority(accounts,contextFor,now,input) {
@@ -66,11 +67,11 @@ export function groupAuthority(accounts,contextFor,now,input) {
 
 /** Resolve all retained scopes before selecting the current object-set edge. */
 export function groupObjectAuthority(accounts,contextFor,now,input) {
-  if(!input||Object.keys(input).sort().join()!=='object,scopes'||!Array.isArray(input.scopes)||
+  if(!input||!hasExactFields(input, ['object', 'scopes'])||!Array.isArray(input.scopes)||
       !input.scopes.length||input.scopes.length>8||Buffer.byteLength(JSON.stringify(input))>1024*1024)throw Error('invalid-group-object-input');
   const seen=new Set(),graphs=[];
   for(const scope of input.scopes) {
-    if(!scope||Object.keys(scope).sort().join()!=='predicate,rows,set')throw Error('invalid-group-object-scope');
+    if(!scope||!hasExactFields(scope, ['predicate', 'rows', 'set']))throw Error('invalid-group-object-scope');
     const key=JSON.stringify([scope.predicate,scope.set]);
     if(seen.has(key))throw Error('duplicate-group-object-scope');seen.add(key);
     graphs.push(admittedGroupGraph(accounts,contextFor,now,{object:input.object,...scope}));
@@ -104,7 +105,7 @@ export function groupPolicyAuthority(accounts,contextFor,now,input) {
 
 /** Prepare only the named member's response to a currently admitted invitation. */
 export function groupConsentAuthority(accounts,contextFor,now,input) {
-  if(!input||Object.keys(input).sort().join()!=='member,object,predicate,rows,set'||!accounts.has(input.member))throw Error('invalid-group-member');
+  if(!input||!hasExactFields(input, ['member', 'object', 'predicate', 'rows', 'set'])||!accounts.has(input.member))throw Error('invalid-group-member');
   const {member,...scope}=input;
   const graph=admittedGroupGraph(accounts,contextFor,now,scope);
   const state=groupMembershipState(graph,scope.predicate,scope.set,member);
@@ -121,7 +122,7 @@ export function groupConsentAuthority(accounts,contextFor,now,input) {
 
 /** A member can withdraw its own active assent without a surviving invitation. */
 export function groupWithdrawalAuthority(accounts,contextFor,now,input) {
-  if(!input||Object.keys(input).sort().join()!=='member,object,predicate,rows,set'||!accounts.has(input.member))throw Error('invalid-group-member');
+  if(!input||!hasExactFields(input, ['member', 'object', 'predicate', 'rows', 'set'])||!accounts.has(input.member))throw Error('invalid-group-member');
   const {member,...scope}=input;
   const graph=admittedGroupGraph(accounts,contextFor,now,scope);
   const state=groupMembershipState(graph,scope.predicate,scope.set,member);
@@ -136,7 +137,7 @@ export function groupWithdrawalAuthority(accounts,contextFor,now,input) {
 
 /** Current group membership without importing any media object's binding. */
 function admittedCohort(accounts,contextFor,now,input,requireEncryption) {
-  if(!Number.isSafeInteger(now)||now<0||!input||Object.keys(input).sort().join()!=='predicate,rows,set'||
+  if(!Number.isSafeInteger(now)||now<0||!input||!hasExactFields(input, ['predicate', 'rows', 'set'])||
       !['same-group','named-circle'].includes(input.predicate)||typeof input.set!=='string'||!input.set.startsWith('set_')||
       !Array.isArray(input.rows)||input.rows.length>1024||Buffer.byteLength(JSON.stringify(input))>512*1024||
       !accounts.size||accounts.size>64)throw Error('invalid-group-cohort');
@@ -151,7 +152,7 @@ function admittedCohort(accounts,contextFor,now,input,requireEncryption) {
   }
   const graph=new MemoryGroupGraph();
   for(const envelope of input.rows) {
-    if(!envelope||Object.keys(envelope).sort().join()!=='kind,record,soul')throw Error('invalid-group-envelope');
+    if(!envelope||!hasExactFields(envelope, ['kind', 'record', 'soul']))throw Error('invalid-group-envelope');
     let row,signer,address,admit;
     if(envelope.kind==='membership') {
       row=take(parseMembershipAssent(envelope.record));
@@ -180,7 +181,7 @@ export function groupCohortAuthority(accounts,contextFor,now,input) {
 
 /** Membership changes use current signing authority even without an encryption key. */
 export function groupMemberStateAuthority(accounts,contextFor,now,input) {
-  if(!input||Object.keys(input).sort().join()!=='member,predicate,rows,set'||!accounts.has(input.member))throw Error('invalid-group-member');
+  if(!input||!hasExactFields(input, ['member', 'predicate', 'rows', 'set'])||!accounts.has(input.member))throw Error('invalid-group-member');
   const {member,...scope}=input;
   const {graph,cohort,bindings,owner}=admittedCohort(accounts,contextFor,now,scope,false);
   let state=groupMembershipState(graph,scope.predicate,scope.set,member);

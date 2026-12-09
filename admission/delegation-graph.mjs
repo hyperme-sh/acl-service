@@ -1,3 +1,4 @@
+import {hasExactFields} from './field-set.mjs';
 import {createHash} from 'node:crypto';
 import {resolveOwnerChain, verifyOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 import {ownerRotations, statementGraph} from './statement-graph.mjs';
@@ -74,7 +75,7 @@ export function delegationGraph(accounts, contextFor, now, graph) {
     }
   }
   const parse = (envelope, candidate) => {
-    if (!envelope || Object.keys(envelope).sort().join() !== 'kind,record') throw Error('bad-envelope');
+    if (!envelope || !hasExactFields(envelope, ['kind', 'record'])) throw Error('bad-envelope');
     const parser = {delegation: parseAgentDelegation, revocation: parseAgentRevocation}[envelope.kind];
     if (!parser) throw Error('unsupported-record');
     const parsed = take(parser(envelope.record)), record = parsed.delegation ?? parsed.revocation;

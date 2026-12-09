@@ -46,3 +46,10 @@ test('protected device transfer rejects a wallet claim without a signature',()=>
  const result=run(wallet,[f.wallet],{deviceTransfer:{challenge:{wallet:wallet.address}}});
  assert.notEqual(result.status,0);
 });
+
+
+test('credential field names must match individually', async () => {
+  const {hasExactFields} = await import('./field-set.mjs');
+  assert.equal(hasExactFields({'address,kind': 'value'}, ['address', 'kind']), false);
+  assert.equal(hasExactFields({kind: 'wallet', address: 'value'}, ['address', 'kind']), true);
+});
