@@ -241,3 +241,9 @@ def test_snapshot_rejects_es256_history(engine, removed):
     corrupt(engine, lambda row, history: history.update(retired={'jwk': old, 'removed': removed}))
     with pytest.raises(WitnessRejected), snapshot(engine, signed):
         pytest.fail('P-256 key accepted in witness history')
+    with pytest.raises(WitnessRejected):
+        install(engine, signed)
+    updated = document()
+    updated['revision'] += 1
+    with pytest.raises(WitnessRejected):
+        install(engine, bundle(updated))
