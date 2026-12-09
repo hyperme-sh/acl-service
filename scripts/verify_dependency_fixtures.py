@@ -32,6 +32,12 @@ def verify(root):
             locked[entry['name']] = entry
     if not locked or len(records) != len(locked) or {r['distribution'] for r in records} != set(locked):
         raise ValueError('Fixture inventory differs from locked dependencies')
+    overrides = dict(tagged_source(requirement) for requirement in
+                     project.get("tool", {}).get("uv", {}).get("override-dependencies", []))
+    for name, source in overrides.items():
+        if name not in locked or locked[name]["source"]["git"].partition("#")[0] != source:
+            raise ValueError("Dependency override differs from locked dependency")
+
     def references(requirements):
         children = set()
         for requirement in requirements:
@@ -44,7 +50,7 @@ def verify(root):
                     raise ValueError('Unsupported conditional dependency')
                 continue
             name, source = tagged_source(base)
-            if name not in locked or locked[name]['source']['git'].partition('#')[0] != source:
+            if name not in locked or locked[name]['source']['git'].partition('#')[0] != overrides.get(name, source):
                 raise ValueError('Declared dependency differs from locked dependency')
             children.add(name)
         return children
@@ -52,9 +58,12 @@ def verify(root):
     graph, wheels = {}, []
     for record in records:
         name = record['distribution']; revision = record['dependency_revision']
-        if not re.fullmatch('[0-9a-f]{40}', revision) or record['artifact_revision'] != revision:
+        artifact = record['artifact_revision']
+        if not re.fullmatch('[0-9a-f]{40}', artifact):
             raise ValueError('Fixture does not match dependency revision')
-        if locked[name]['source']['git'].partition('#')[2] != revision or locked[name]['version'] != record['version']:
+        source, _, commit = locked[name]['source']['git'].partition('#')
+        if (commit != artifact or locked[name]['version'] != record['version']
+                or (revision != artifact and source.rpartition('rev=')[2] != revision)):
             raise ValueError('Fixture does not match locked dependency')
         filename = record['wheel']
         if Path(filename).name != filename or not filename.endswith('.whl'):
