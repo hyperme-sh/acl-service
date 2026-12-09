@@ -24,7 +24,7 @@ def _read(path, limit):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Verify and install an operator-signed witness policy")
     parser.add_argument("--policy", required=True)
-    parser.add_argument("--signature", required=True, help="64-byte compact ES256 signature file")
+    parser.add_argument("--signature", required=True, help="96-byte compact ES384 signature file")
     parser.add_argument("--root-key", required=True, help="independently provisioned public PEM")
     parser.add_argument("--audience", required=True, help="trusted deployment audience")
     mode = parser.add_mutually_exclusive_group()
@@ -34,7 +34,7 @@ def main(argv=None):
     engine = None
     try:
         payload = _read(args.policy, MAX_POLICY_BYTES)
-        signature = _read(args.signature, 64)
+        signature = _read(args.signature, 96)
         root = load_pem_public_key(_read(args.root_key, 16384))
         verified = verify_policy(payload, signature, root, args.audience)
         if args.check:

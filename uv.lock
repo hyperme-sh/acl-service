@@ -18,7 +18,7 @@ overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme
 
 [[package]]
 name = "acl-service"
-version = "0.1.4"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "auth-service" },

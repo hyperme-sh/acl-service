@@ -9,11 +9,11 @@ const take = result => {
   if (!result.ok) throw Error(result.reason);
   return result.value;
 };
-const witness = generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
+const witness = generateKeyPairSync('ec', {namedCurve: 'secp384r1'});
 const jwk = {...witness.publicKey.export({format: 'jwk'}), kid: 'signup-witness',
-  alg: 'ES256', use: 'sig', key_ops: ['verify'], notBefore: at - 60, notAfter: at + 600};
+  alg: 'ES384', use: 'sig', key_ops: ['verify'], notBefore: at - 60, notAfter: at + 600};
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-const order = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+const order = BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973');
 function freshKey() {
   const key = createECDH('prime256v1');
   key.generateKeys();
@@ -26,11 +26,11 @@ function sample(wallet, role, signing = freshKey()) {
   const withSigningKey = bytes => take(signWithKeyring(signing.getPrivateKey(), bytes, principal));
   const genesis = {v: 1, kind: 'genesis-epub', issuedAt: at, principal, epub,
     keySig: withSigningKey(take(lengthPrefixed(['sociacl-genesis-epub-v1', principal, epub, String(at)])))};
-  const content = b64({alg: 'ES256', kid: jwk.kid, typ: 'JWT'}) + '.' +
+  const content = b64({alg: 'ES384', kid: jwk.kid, typ: 'JWT'}) + '.' +
     b64({typ: 'sociacl-genesis-epub-attest-v1', principal, epub, iat: at, exp: at + 300});
-  const raw = sign('sha256', Buffer.from(content), {key: witness.privateKey, dsaEncoding: 'ieee-p1363'});
-  const s = BigInt('0x' + raw.subarray(32).toString('hex'));
-  if (s > order / 2n) Buffer.from((order - s).toString(16).padStart(64, '0'), 'hex').copy(raw, 32);
+  const raw = sign('sha384', Buffer.from(content), {key: witness.privateKey, dsaEncoding: 'ieee-p1363'});
+  const s = BigInt('0x' + raw.subarray(48).toString('hex'));
+  if (s > order / 2n) Buffer.from((order - s).toString(16).padStart(96, '0'), 'hex').copy(raw, 48);
   const attest = content + '.' + raw.toString('base64url');
   const nonce = randomBytes(32).toString('hex');
   const expiresAt = at + 30;

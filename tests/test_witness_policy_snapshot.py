@@ -146,7 +146,7 @@ def test_expiry_rechecked_after_lock_and_before_release(engine, monkeypatch, sta
 def test_complete_history_matches_shared_typescript_rust_state_fixture(engine, monkeypatch):
     fixture = json.loads(Path(__file__).with_name('fixtures').joinpath('sociacl-policy-snapshot.json').read_text())
     monkeypatch.setattr(ingest.time, 'time', lambda: fixture['now'])
-    root = ec.derive_private_key(17, ec.SECP256R1()).public_key()
+    root = ec.derive_private_key(17, ec.SECP384R1()).public_key()
     envelope = json.loads(fixture['policy'])
     decode = lambda value: base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
     signed = (decode(envelope['payload']), decode(envelope['signature']))
@@ -228,3 +228,22 @@ def test_history_reader_detaches_nested_policy_and_tombstones(engine):
     with reader.locked_history() as reread:
         assert reread.jwks['keys']
         assert reread.history == before
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_snapshot_rejects_es256_history(engine, removed):
+    signed = bundle()
+    install(engine, signed)
+    old = document()['jwks']['keys'][0]
+    # Generator coordinates of the retired curve, unrelated to the active administrative key.
+    key = ec.derive_private_key(1, ec.SECP256R1()).public_key().public_numbers()
+    old = {**old, 'kid': 'retired', 'crv': 'P-256', 'alg': 'ES256',
+           'x': snapshots._b64(key.x.to_bytes(32, 'big')), 'y': snapshots._b64(key.y.to_bytes(32, 'big'))}
+    corrupt(engine, lambda row, history: history.update(retired={'jwk': old, 'removed': removed}))
+    with pytest.raises(WitnessRejected), snapshot(engine, signed):
+        pytest.fail('P-256 key accepted in witness history')
+    with pytest.raises(WitnessRejected):
+        install(engine, signed)
+    updated = document()
+    updated['revision'] += 1
+    with pytest.raises(WitnessRejected):
+        install(engine, bundle(updated))

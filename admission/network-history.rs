@@ -1,9 +1,7 @@
 // JSON adapter for the image's pinned SociACL verifier.
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sociacl_ids::{
-    parse_principal_id, resolve_network_history, NetworkContext, NetworkHistory, Reason,
-};
+use sociacl_ids::{resolve_network_history, NetworkContext, NetworkHistory, Reason};
 use std::io;
 
 #[derive(Deserialize)]
@@ -26,7 +24,6 @@ struct Query {
 
 fn resolve(query: Query) -> Result<NetworkHistory, Reason> {
     let context = query.context;
-    let founder = parse_principal_id(&context.founder_key)?;
     let anchor = match (context.head_seq, context.head_id.as_deref()) {
         (Some(seq), Some(id)) => Some((seq, id)),
         (None, None) => None,
@@ -37,7 +34,7 @@ fn resolve(query: Query) -> Result<NetworkHistory, Reason> {
         &query.entries,
         &NetworkContext {
             principal: &context.principal,
-            founder_key: &founder,
+            founder_key: &context.founder_key,
             now: context.now,
             anchor,
         },
@@ -74,6 +71,9 @@ mod tests {
             json!(resolved)["headId"],
             fixture["ids"]["founding-organization-break-glass"]
         );
+        let mut legacy = query.clone();
+        legacy["genesis"]["alg"] = json!("ES256");
+        assert!(resolve(serde_json::from_value(legacy).unwrap()).is_err());
         query["context"]["headSeq"] = json!(0);
         query["context"]["headId"] = fixture["ids"]["pending"].clone();
         assert!(resolve(serde_json::from_value(query).unwrap()).is_err());

@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 MAX_INTEGER = 9_007_199_254_740_991
-P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+P384_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973
 
 
 class WitnessRejected(ValueError):
@@ -49,15 +49,15 @@ class WitnessKey:
                 or not _integer(self.not_before) or not _integer(self.not_after)
                 or self.not_before >= self.not_after
                 or not isinstance(self.public_key, ec.EllipticCurvePublicKey)
-                or not isinstance(self.public_key.curve, ec.SECP256R1)):
+                or not isinstance(self.public_key.curve, ec.SECP384R1)):
             raise WitnessRejected()
 
     def jwk(self) -> dict:
         point = self.public_key.public_numbers()
-        return {"kid": self.kid, "kty": "EC", "crv": "P-256", "alg": "ES256",
+        return {"kid": self.kid, "kty": "EC", "crv": "P-384", "alg": "ES384",
                 "use": "sig", "key_ops": ["verify"],
-                "x": _b64(point.x.to_bytes(32, "big")),
-                "y": _b64(point.y.to_bytes(32, "big")),
+                "x": _b64(point.x.to_bytes(48, "big")),
+                "y": _b64(point.y.to_bytes(48, "big")),
                 "notBefore": self.not_before, "notAfter": self.not_after}
 
 
@@ -93,7 +93,7 @@ class WitnessSigner:
 
     def __post_init__(self) -> None:
         if (not isinstance(self.private_key, ec.EllipticCurvePrivateKey)
-                or not isinstance(self.private_key.curve, ec.SECP256R1)
+                or not isinstance(self.private_key.curve, ec.SECP384R1)
                 or self.private_key.public_key().public_numbers()
                 != self.key.public_key.public_numbers()):
             raise WitnessRejected()
@@ -117,20 +117,20 @@ class WitnessSigner:
             raise WitnessRejected()
         payload.update(iat=issued_at, exp=issued_at + lifetime)
         try:
-            encoded = _json({"alg": "ES256", "kid": self.key.kid, "typ": "JWT"}) + "." + _json(payload)
+            encoded = _json({"alg": "ES384", "kid": self.key.kid, "typ": "JWT"}) + "." + _json(payload)
         except (TypeError, ValueError, OverflowError):
             raise WitnessRejected() from None
-        # Compact signature adds one dot and 86 unpadded base64url characters.
+        # Compact signature adds one dot and 128 unpadded base64url characters.
         limit = 128 * 1024 if payload.get("typ") in (
             "sociacl-rotate-attest-v1", "sociacl-rotate-attest-v2",
             "sociacl-rotate-attest-v3", "sociacl-rotate-attest-v4",
         ) else 16384
-        if len(encoded) + 87 > limit:
+        if len(encoded) + 129 > limit:
             raise WitnessRejected()
-        der = self.private_key.sign(encoded.encode("ascii"), ec.ECDSA(hashes.SHA256()))
+        der = self.private_key.sign(encoded.encode("ascii"), ec.ECDSA(hashes.SHA384()))
         r, s = utils.decode_dss_signature(der)
-        # SociACL requires canonical compact P-256 signatures, including low S.
-        signature = r.to_bytes(32, "big") + min(s, P256_ORDER - s).to_bytes(32, "big")
+        # SociACL requires canonical compact P-384 signatures, including low S.
+        signature = r.to_bytes(48, "big") + min(s, P384_ORDER - s).to_bytes(48, "big")
         finished = self.clock()
         if (not _integer(finished) or not now <= finished < self.key.not_after
                 or finished >= issued_at + lifetime):

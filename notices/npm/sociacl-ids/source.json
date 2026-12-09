@@ -1,6 +1,6 @@
 {
   "name": "sociacl-ids",
   "version": "0.11.7",
-  "resolved": "https://github.com/FyberLabs/SociACL/releases/download/ids-test-190643944de47f904389cddb15ce1c4f77f45ff9/sociacl-ids-0.11.7.tgz",
+  "resolved": "file:vendor/sociacl-ids-0.11.7.tgz",
   "sha256": "7b9b873bc0da1cfa830cfca0c5d439999333a54911df7236568bfda7418db8b9"
 }

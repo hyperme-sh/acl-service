@@ -48,7 +48,7 @@ async def test_native_wallet_attestation_and_present_revocation(tmp_path,state_e
         # vector in this isolated source so current native checks must reject it.
         snapshot=store.read(principal)
         store.append(principal,len(snapshot.entries),json.dumps(f[revocation]).encode())
-    key=ec.derive_private_key(5,ec.SECP256R1())  # Public SociACL vector scalar.
+    key=ec.derive_private_key(5,ec.SECP384R1())  # Public SociACL vector scalar.
     jwk=f['jwks']['keys'][0]
     with state_engine.begin() as db:db.execute(text('TRUNCATE sociacl_witness_policy'))
     PostgresWitnessPolicyWriter(state_engine).install_verified(1,[WitnessKey(jwk['kid'],jwk['notBefore'],jwk['notAfter'],key.public_key())],check_authorization=lambda:None)

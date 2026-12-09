@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from controlplane_db.models import SociaclWitnessPolicy
 from acl_service.domain.witness_policy_reader import PolicySnapshot, PolicyHistorySnapshot
+from acl_service.infrastructure.witness_policy_ingest import _jwk_point
 from acl_service.infrastructure.witness_signer import (
     MAX_INTEGER, WitnessKey, WitnessRejected, public_jwks,
 )
@@ -57,6 +58,8 @@ class PostgresWitnessPolicyHistoryReader:
             row = session.scalars(select(SociaclWitnessPolicy)
                                   .where(SociaclWitnessPolicy.id == 1)
                                   .with_for_update(read=True)).one_or_none()
+            if row is not None:
+                _validate_history_keys(row.history)
             yield (PolicyHistorySnapshot(row.revision, deepcopy(row.jwks), deepcopy(row.history))
                    if row is not None else None)
 
@@ -69,6 +72,16 @@ class PostgresWitnessPolicyWriter:
         return install_verified_policy(
             self._engine, revision, keys, check_authorization=check_authorization,
         )
+
+
+def _validate_history_keys(history):
+    if not isinstance(history, dict):
+        raise WitnessRejected()
+    try:
+        for entry in history.values():
+            _jwk_point(entry["jwk"])
+    except (KeyError, TypeError, ValueError):
+        raise WitnessRejected() from None
 
 
 def _snapshot(row):
@@ -100,6 +113,7 @@ def install_verified_policy(engine, revision: int, keys: Sequence[WitnessKey],
             check_authorization()
         if revision < row.revision or (revision == row.revision and jwks != row.jwks):
             raise WitnessRejected()
+        _validate_history_keys(row.history)
         if revision == row.revision:
             return _snapshot(row)
         history = deepcopy(row.history)

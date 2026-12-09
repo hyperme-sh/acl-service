@@ -15,11 +15,11 @@ def sign_with_policy(reader: WitnessPolicyReader, kid: str, private_key, claims,
         if row is None:
             raise WitnessRejected()
         jwk = next((key for key in row.jwks["keys"] if key["kid"] == kid), None)
-        if jwk is None:
+        if jwk is None or jwk.get("crv") != "P-384" or jwk.get("alg") != "ES384":
             raise WitnessRejected()
         def coordinate(value):
             return int.from_bytes(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)), "big")
-        public = ec.EllipticCurvePublicNumbers(coordinate(jwk["x"]), coordinate(jwk["y"]), ec.SECP256R1()).public_key()
+        public = ec.EllipticCurvePublicNumbers(coordinate(jwk["x"]), coordinate(jwk["y"]), ec.SECP384R1()).public_key()
         key = WitnessKey(kid, jwk["notBefore"], jwk["notAfter"], public)
         token = WitnessSigner(key, private_key).sign_verified(claims, issued_at=issued_at, lifetime=lifetime)
     return token

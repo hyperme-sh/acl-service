@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FyberLabs/SociACL
-          ref: 16ee447e4ca21b98d1c2042eb33133b3a3785b03
+          ref: 4e164cbe0789d9b72c861343598eb882b99bde4e
           path: sociacl-transfer-source
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -29,6 +29,16 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Pack the group verifier from the reviewed witness source
+        working-directory: sociacl-transfer-source/typescript
+        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: group-consumer-package
+          path: ${{ runner.temp }}/sociacl-0.1.0.tgz
+          if-no-files-found: error
+      - name: Verify the vendored group package matches the upstream sources
+        run: cmp "$RUNNER_TEMP/sociacl-0.1.0.tgz" admission/vendor/sociacl-0.1.0.tgz
       - run: npm ci --prefix admission --ignore-scripts --no-audit
       - run: npm ci --prefix sociacl-transfer-source/typescript/ids --ignore-scripts && npm run --prefix sociacl-transfer-source/typescript/ids build
       - run: npm ci --prefix sdk-transfer-source/packages/sea-device-link --ignore-scripts && npm run --prefix sdk-transfer-source/packages/sea-device-link build

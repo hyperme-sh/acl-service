@@ -159,3 +159,23 @@ def test_cancel_cannot_win_if_user_returns_after_deadline():
     with pytest.raises(HistoryConflict):
         source.append(NETWORK, row, Mock())
     assert source.store.read().entries == []
+
+def test_network_configuration_requires_a_p384_founder(monkeypatch):
+    import base64
+    import json
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from acl_service.interfaces.api.network_history_routes import load_network_history
+
+    def encode(curve):
+        point = ec.derive_private_key(2, curve).public_key().public_numbers()
+        width = (curve.key_size + 7) // 8
+        return ".".join(base64.urlsafe_b64encode(n.to_bytes(width, "big")).rstrip(b"=").decode()
+                        for n in (point.x, point.y))
+
+    founder = encode(ec.SECP384R1())
+    monkeypatch.setenv("ACL_NETWORK_FOUNDERS", json.dumps({NETWORK: founder}))
+    assert load_network_history(None).founders[NETWORK] == founder
+    for invalid in (encode(ec.SECP256R1()), "A" * 64 + "." + "A" * 64):
+        monkeypatch.setenv("ACL_NETWORK_FOUNDERS", json.dumps({NETWORK: invalid}))
+        with pytest.raises(ValueError, match="founding public keys"):
+            load_network_history(None)
