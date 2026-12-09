@@ -61,7 +61,7 @@ mod tests {
     fn wire_adapter_recognizes_genesis_and_rejects_a_substituted_anchor() {
         let fixture: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../vectors/ids/network-history.json"
+            "/../../vectors/network-history.json"
         )))
         .unwrap();
         let mut query = json!({
