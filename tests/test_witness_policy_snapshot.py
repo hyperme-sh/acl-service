@@ -228,3 +228,18 @@ def test_history_reader_detaches_nested_policy_and_tombstones(engine):
     with reader.locked_history() as reread:
         assert reread.jwks['keys']
         assert reread.history == before
+
+def test_retired_es256_tombstone_survives_es384_snapshot(engine):
+    signed = bundle()
+    install(engine, signed)
+    old = json.loads((Path(__file__).parents[1] / 'admission' / 'fixture.json').read_bytes())['jwks']['keys'][0]
+    # Generator coordinates of the retired curve, unrelated to the active administrative key.
+    key = ec.derive_private_key(1, ec.SECP256R1()).public_key().public_numbers()
+    old = {**old, 'kid': 'retired', 'crv': 'P-256', 'alg': 'ES256',
+           'x': snapshots._b64(key.x.to_bytes(32, 'big')), 'y': snapshots._b64(key.y.to_bytes(32, 'big'))}
+    corrupt(engine, lambda row, history: history.update(retired={'jwk': old, 'removed': True}))
+    with snapshot(engine, signed) as result:
+        assert {'jwk': old, 'removed': True} in json.loads(result.state_json)['history']
+    corrupt(engine, lambda row, history: history['retired'].update(removed=False))
+    with pytest.raises(WitnessRejected), snapshot(engine, signed):
+        pytest.fail('retired curve accepted as an active key')
