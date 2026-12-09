@@ -1,5 +1,8 @@
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from types import SimpleNamespace
+
+from acl_service.deps import get_current_user
 from fastapi.testclient import TestClient
 from unittest.mock import Mock
 
@@ -15,7 +18,15 @@ def transport():
     source.founders = {"example.test": "founder", "test/other": "founder"}
     app.state.network_history = source
     register_network_routes(app)
-    return TestClient(app), source
+
+    def actor(request: Request):
+        if request.headers.get("authorization") != "Bearer session":
+            raise HTTPException(401)
+        return SimpleNamespace(sub="current-admin")
+
+    app.dependency_overrides[get_current_user] = actor
+    client = TestClient(app, headers={"authorization": "Bearer session"})
+    return client, source
 
 
 def test_notice_checks_principal_and_reads_current_state(transport):
@@ -41,7 +52,8 @@ def test_signed_body_rejects_client_clock_and_authority_and_duplicate_fields(tra
     assert client.post(path, content=b'{"record":{"v":1,"v":2}}', headers={"content-type":"application/json"}).status_code == 422
     source.append.assert_not_called()
     row = {"kind": "network-cancel", "subject": "current-admin"}
-    assert client.post(path, json={"record": row}).status_code == 403
+    assert client.post(path, json={"record": row}, headers={"authorization":"Bearer invalid"}).status_code == 401
+    assert client.post(path, json={"record": {**row, "subject":"other"}}).status_code == 403
     source.append.assert_not_called()
     monkeypatch.setattr("acl_service.interfaces.api.network_history_routes.authorize_cancel", lambda *_: None)
     client.headers.update({"authorization": "Bearer session"})
@@ -98,10 +110,14 @@ def test_admin_can_cancel_while_public_write_capacity_is_busy(transport, monkeyp
     check = Mock(side_effect=[PermissionError(), None])
     monkeypatch.setattr("acl_service.interfaces.api.network_history_routes.authorize_cancel", check)
     path = "/api/v1/acl/networks/example.test/records"
-    row = {"record": {"kind": "network-cancel", "subject": "admin"}}
+    row = {"record": {"kind": "network-cancel", "subject": "current-admin"}}
     headers = {"authorization": "Bearer session"}
     assert client.put(path.replace("records", "genesis"), json={"record": {}}).status_code == 429
     assert client.post(path, json=row, headers=headers).status_code == 403
     source.append.assert_not_called()
     assert client.post(path, json=row, headers=headers).status_code == 200
     source.append.assert_called_once()
+
+    client.app.state.network_check_subjects.add("current-admin")
+    assert client.post(path, json=row, headers=headers).status_code == 429
+    assert check.call_count == 2

@@ -5,9 +5,12 @@ import json
 import os
 import re
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
+
+from acl_service.deps import get_current_user
+from auth_service.schemas import AuthMeResponse
 
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.network_history import NetworkHistory, NetworkHistoryUnavailable, NetworkNotEnrolled
@@ -50,6 +53,7 @@ def register_network_routes(app):
     app.state.network_read_slots = asyncio.Semaphore(1)
     app.state.network_write_slots = asyncio.Semaphore(1)
     app.state.network_admin_checks = asyncio.Semaphore(4)
+    app.state.network_check_subjects = set()
     app.state.network_cancel_slots = asyncio.Semaphore(1)
     app.include_router(router, prefix="/api/v1")
 
@@ -82,18 +86,26 @@ def _source(principal, request):
     return request.app.state.network_history
 
 
-async def _run(slots, call, *args):
-    if slots.locked():
+async def _run(slots, call, *args, active_subjects=None, subject=None):
+    if slots.locked() or (active_subjects is not None and subject in active_subjects):
         raise HTTPException(429, "Network history busy")
     await slots.acquire()
+    if active_subjects is not None:
+        active_subjects.add(subject)
+
+    def release():
+        if active_subjects is not None:
+            active_subjects.discard(subject)
+        slots.release()
+
     def finished(task):
         if not task.cancelled():
             task.exception()
-        slots.release()
+        release()
     try:
         work = asyncio.create_task(asyncio.to_thread(call, *args))
     except BaseException:
-        slots.release()
+        release()
         raise
     work.add_done_callback(finished)
     try:
@@ -136,17 +148,18 @@ async def genesis(principal: str, request: Request):
 
 
 @router.post("/{principal:path}/records")
-async def admit(principal: str, request: Request):
+async def admit(principal: str, request: Request, actor: AuthMeResponse = Depends(get_current_user)):
     source = _source(principal, request)
     check = partial(authorize_cancel, os.environ.get("ACL_MEMBERSHIP_USER_ORIGIN", ""), request.headers.get("authorization"))
     record = await _record(request)
     if record.get("kind") == "network-cancel":
         subject = record.get("subject")
-        if not isinstance(subject, str) or not subject or not request.headers.get("authorization"):
+        if not subject or subject != actor.sub or not request.headers.get("authorization"):
             raise HTTPException(403, "Authenticated network admin required")
         # Only a currently authorized caller can occupy the reserved cancellation worker.
         # Admission rechecks membership under the journal lock before committing.
-        await _run(request.app.state.network_admin_checks, check, principal, subject)
+        await _run(request.app.state.network_admin_checks, check, principal, subject,
+                   active_subjects=request.app.state.network_check_subjects, subject=actor.sub)
         return await _response(request, source.append, principal, record, check,
                                slots=request.app.state.network_cancel_slots)
     return await _response(request, source.append, principal, record, check)
