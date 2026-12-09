@@ -18,7 +18,7 @@ ROW=dict(tenant=TENANT,subject='owner',principal='a'*43+'.'+'b'*43,postgresFile=
 @pytest.fixture
 def configured(monkeypatch):
     doc={'version':1,'bindings':[copy.deepcopy(ROW)]}
-    pem=ec.derive_private_key(5,ec.SECP256R1()).private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())
+    pem=ec.derive_private_key(5,ec.SECP384R1()).private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())
     files={'/key':pem}
     monkeypatch.setattr(bindings,'_private_file',lambda path:BytesIO(json.dumps(doc).encode() if str(path)=='/config' else files[str(path)]))
     settings=SimpleNamespace(tenant=UUID(TENANT),source='source',history_schema='history',checkpoint_schema='checkpoint',database_url='private-url')
@@ -38,7 +38,7 @@ def test_default_off_and_shared_bound_source(configured):
     assert result[(UUID(TENANT),'second')].source is source
     factory.assert_called_once()
     assert factory.call_args.args[2:4]==('protected-policy','key')
-    assert isinstance(factory.call_args.args[4].curve,ec.SECP256R1)
+    assert isinstance(factory.call_args.args[4].curve,ec.SECP384R1)
 
 
 @pytest.mark.parametrize('change',[lambda d:d.update(version=True),lambda d:d.update(extra=1),lambda d:d.update(bindings=[]),
@@ -58,7 +58,7 @@ def test_conflicting_signer_closes_opened_source(configured):
     source.store.close.assert_called_once()
 
 
-@pytest.mark.parametrize('key',[b'bad',b'x'*8193,ec.derive_private_key(5,ec.SECP384R1()).private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())])
+@pytest.mark.parametrize('key',[b'bad',b'x'*8193,ec.derive_private_key(5,ec.SECP256R1()).private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption())])
 def test_private_key_shape_refuses_before_source_open(configured,key):
     doc,files,source,factory,load=configured;files['/key']=key
     with pytest.raises(ValueError):load()

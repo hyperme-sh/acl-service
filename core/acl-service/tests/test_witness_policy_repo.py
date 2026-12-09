@@ -24,7 +24,7 @@ def engine(state_engine):
 
 
 def key(kid="first", scalar=7):
-    private = ec.derive_private_key(scalar, ec.SECP256R1())
+    private = ec.derive_private_key(scalar, ec.SECP384R1())
     now = int(time.time())
     return WitnessKey(kid, now - 100, now + 1000, private.public_key()), private
 

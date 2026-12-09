@@ -139,7 +139,7 @@ def test_plane_publication_reuses_the_owner_chain_binding(configured, monkeypatc
 def test_signup_binding_signs_only_with_its_pinned_test_witness(configured, monkeypatch):
     config, _, _, _ = configured
     pem_path = config.parent / 'test-witness.pem'
-    private = ec.generate_private_key(ec.SECP256R1())
+    private = ec.generate_private_key(ec.SECP384R1())
     pem_path.write_bytes(private.private_bytes(serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     pem_path.chmod(0o600)
@@ -164,13 +164,13 @@ def test_signup_binding_signs_only_with_its_pinned_test_witness(configured, monk
     assert claims['typ'] == 'sociacl-genesis-epub-attest-v1' and claims['iat'] == now
     assert claims['principal'] == 'principal' and claims['epub'] == 'epub'
     raw = base64.urlsafe_b64decode(signature + '==')
-    der = utils.encode_dss_signature(int.from_bytes(raw[:32], 'big'), int.from_bytes(raw[32:], 'big'))
-    private.public_key().verify(der, (header + '.' + payload).encode('ascii'), ec.ECDSA(hashes.SHA256()))
+    der = utils.encode_dss_signature(int.from_bytes(raw[:48], 'big'), int.from_bytes(raw[48:], 'big'))
+    private.public_key().verify(der, (header + '.' + payload).encode('ascii'), ec.ECDSA(hashes.SHA384()))
     for keys in ([], [key, key], [key | {'x': 'wrong-key'}], [key | {'notAfter': now - 1}]):
         with pytest.raises(StoreRejected):
             sign({'jwks': {'keys': keys}}, 'principal', 'epub', now)
 
-    for invalid in (b'a' * 8193, ec.generate_private_key(ec.SECP384R1()).private_bytes(
+    for invalid in (b'a' * 8193, ec.generate_private_key(ec.SECP256R1()).private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())):
         pem_path.write_bytes(invalid)
         with pytest.raises(RuntimeError, match='^Invalid statement source binding configuration$'):

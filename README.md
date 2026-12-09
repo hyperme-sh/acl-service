@@ -58,7 +58,7 @@ only for configured tenant/subject pairs with `acl:identity:rotate`. Without the
 private file, signing is unavailable. Version 1 contains a `bindings` array;
 each entry has `tenant`, `subject`, `principal`, `postgresFile`, `policyFile`,
 `kid` and `signingKeyFile`. Paths are absolute private regular files. The signing
-key is an unencrypted PEM P-256 private key; never place it in request data.
+key is an unencrypted PEM P-384 private key; never place it in request data.
 The PostgreSQL source must already have its independent checkpoint. The policy
 file uses the signed-store policy shape and is reloaded for each guarded request.
 The signing key must match the installed witness policy held under its signing
@@ -689,7 +689,7 @@ confer enrollment authority. Keep the backend credential out of the browser.
 
 Enrollment is opt-in on the existing PostgreSQL owner-chain statement binding
 with `delegationAudience` set to `https://test.s3r.ch`. Add `testSignup` with
-`kid` and `signingKeyFile` for the existing private TEST P-256 signing key. The
+`kid` and `signingKeyFile` for a private TEST P-384 signing key. The
 witness must match that key in the scope's current pinned trust policy. The
 existing ACL owner preparation grants insert access to the history account and
 ciphertext checkpoint tables for this binding. Apply this configuration only to

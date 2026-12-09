@@ -13,7 +13,7 @@ from acl_service.domain.history_store import AdmissionRejected, HistoryConflict,
 def source():
     state=SimpleNamespace(now=100,committed=False,leased=False,finish=lambda:None)
     policy={'activePrincipals':['owner'],'trust':{'jwks':{'keys':[{
-        'kid':'key','notBefore':0,'notAfter':1000,'x':'AA','y':'AA'}]}}}
+        'kid':'key','crv':'P-384','alg':'ES384','notBefore':0,'notAfter':1000,'x':'AA','y':'AA'}]}}}
     @contextmanager
     def lease():
         state.leased=True

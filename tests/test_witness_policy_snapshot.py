@@ -146,7 +146,7 @@ def test_expiry_rechecked_after_lock_and_before_release(engine, monkeypatch, sta
 def test_complete_history_matches_shared_typescript_rust_state_fixture(engine, monkeypatch):
     fixture = json.loads(Path(__file__).with_name('fixtures').joinpath('sociacl-policy-snapshot.json').read_text())
     monkeypatch.setattr(ingest.time, 'time', lambda: fixture['now'])
-    root = ec.derive_private_key(17, ec.SECP256R1()).public_key()
+    root = ec.derive_private_key(17, ec.SECP384R1()).public_key()
     envelope = json.loads(fixture['policy'])
     decode = lambda value: base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
     signed = (decode(envelope['payload']), decode(envelope['signature']))

@@ -64,7 +64,7 @@ def load_rotation_bindings(witness_policy, environ=None, *, source_factory=None)
                 with _private_file(key_path) as stream:pem=stream.read(8193)
                 if len(pem)>8192:raise ValueError('key capacity')
                 private_key=load_pem_private_key(pem,password=None)
-                if not isinstance(private_key,ec.EllipticCurvePrivateKey) or not isinstance(private_key.curve,ec.SECP256R1):raise ValueError('key curve')
+                if not isinstance(private_key,ec.EllipticCurvePrivateKey) or not isinstance(private_key.curve,ec.SECP384R1):raise ValueError('key curve')
                 sources[key]=(source_factory or _source)(settings,policy_reader(row.policy_file),witness_policy,kid,private_key)
             result[(row.tenant,row.subject)]=RotationBinding(row.principal,sources[key])
         return result

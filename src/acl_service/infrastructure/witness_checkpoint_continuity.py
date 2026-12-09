@@ -23,10 +23,10 @@ MAX_CONTINUITY_LIFETIME = 86400
 
 
 def _public(key):
-    if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+    if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP384R1):
         raise WitnessRejected()
     point = key.public_numbers()
-    return issuer._b64(point.x.to_bytes(32, 'big')) + '.' + issuer._b64(point.y.to_bytes(32, 'big'))
+    return issuer._b64(point.x.to_bytes(48, 'big')) + '.' + issuer._b64(point.y.to_bytes(48, 'big'))
 
 
 @dataclass(frozen=True)

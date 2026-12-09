@@ -221,8 +221,8 @@ def _test_signup_witness(kid, path):
     if len(pem) > 8192:
         raise ValueError('signing key too large')
     private = load_pem_private_key(pem, password=None)
-    if not isinstance(private, ec.EllipticCurvePrivateKey) or not isinstance(private.curve, ec.SECP256R1):
-        raise ValueError('TEST signup witness requires P-256')
+    if not isinstance(private, ec.EllipticCurvePrivateKey) or not isinstance(private.curve, ec.SECP384R1):
+        raise ValueError('TEST signup witness requires P-384')
 
     def sign(policy, principal, epub, issued_at):
         try:

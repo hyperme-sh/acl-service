@@ -1,16 +1,11 @@
 {
-  "source": {
-    "repository": "FyberLabs/SociACL",
-    "commit": "c965a64f24095a70f3407322db42f40db5e1a9a0",
-    "path": "vectors/ids/witness-checkpoint.json",
-    "case": "complete-history-tombstones"
-  },
+  "source": "ES384 synthetic policy snapshot using public fixture scalars 17, 19 and 20.",
   "now": 1700000000,
-  "root": "R3dpBMDxzDqcCYS2b3UwGl-mhnjw1kr4uhq840c4pz4.qgBe5rW5VyhiMYVld2SOg4GygEQo1XM_MveH_3Hx_Nw",
-  "policy": "{\"type\":\"sociacl-witness-policy-envelope-v1\",\"payload\":\"eyJ0eXBlIjoic29jaWFjbC13aXRuZXNzLXBvbGljeS12MSIsImF1ZGllbmNlIjoicGFub3B0aWNvbi10ZXN0IiwicmV2aXNpb24iOjgsImlzc3VlZEF0IjoxNjk5OTk5OTk5LCJleHBpcmVzQXQiOjE3MDAwMDAxMjAsImp3a3MiOnsia2V5cyI6W3sia2lkIjoia2V5LTIwIiwia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsImFsZyI6IkVTMjU2IiwidXNlIjoic2lnIiwia2V5X29wcyI6WyJ2ZXJpZnkiXSwieCI6Imc2QWFrM2c1VzZ1YnpXb0swRHpGYlZibXNaSlFSbHFVb2pUY1RHc28ycG8iLCJ5IjoiZHVTYmJlTDNNalN1YWw2NTFoSzNYSjhpQXJ0cElfVlAtQ1FLcW9iMlFMZyIsIm5vdEJlZm9yZSI6MTY5OTk5OTAwMCwibm90QWZ0ZXIiOjE3MDAwMDEwMDB9XX19\",\"signature\":\"2Ur7rpUP6d2W5vLZtI6Mn2CVUvzNXnTtJyP3vnjvwsJL2zlMVA2n6leMYx2YSmsOCfVZYayZLRaj5ZYuX183qQ\"}",
+  "root": "QJmVIgi0iJYApeu8sT4aMmkr77BzO0Hm3MYU5C5YBfgXASqZGvH0hsrzqa3Z_8wD.Xs-Ud3gzBZg5R0WUr2A1mBY60_gAitDNm3l9J38jiLME2k0vqpaA7PplDvXiOwmg",
+  "policy": "{\"type\":\"sociacl-witness-policy-envelope-v1\",\"payload\":\"eyJ0eXBlIjoic29jaWFjbC13aXRuZXNzLXBvbGljeS12MSIsImF1ZGllbmNlIjoicGFub3B0aWNvbi10ZXN0IiwicmV2aXNpb24iOjgsImlzc3VlZEF0IjoxNjk5OTk5OTk5LCJleHBpcmVzQXQiOjE3MDAwMDAxMjAsImp3a3MiOnsia2V5cyI6W3sia2lkIjoia2V5LTIwIiwia3R5IjoiRUMiLCJjcnYiOiJQLTM4NCIsImFsZyI6IkVTMzg0IiwidXNlIjoic2lnIiwia2V5X29wcyI6WyJ2ZXJpZnkiXSwieCI6IllGVUk3QUxGTkx6dTZVaE1oZ2h0SVRtRW5pc1J3YW5LSGlnSTNzTHE4V0dzaWhCZGNOVDRYRkJabS1XQUNtSV8iLCJ5IjoiVVZqdWg1WXF4cmdmQUtFRHVGUTZCemdiZGptanBsOFRVNjd4RzNNeEJ0M3BMcG0zamVObnRJNGpqRGphMk83ZCIsIm5vdEJlZm9yZSI6MTY5OTk5OTAwMCwibm90QWZ0ZXIiOjE3MDAwMDEwMDB9XX19\",\"signature\":\"H_7j19zy9rUCF4CI2U0_t7dhjbDAsxlBlubGSIp2D7UdKbJ8jeau1LcPmN_1bYRbFRUeAHiFu9UbpewKZbFuL5KgUsPHsVT9qPvlcEcDNsJCwIIFSda2JADNoxklgx51\"}",
   "state": {
     "type": "sociacl-witness-policy-state-v1",
-    "root": "R3dpBMDxzDqcCYS2b3UwGl-mhnjw1kr4uhq840c4pz4.qgBe5rW5VyhiMYVld2SOg4GygEQo1XM_MveH_3Hx_Nw",
+    "root": "QJmVIgi0iJYApeu8sT4aMmkr77BzO0Hm3MYU5C5YBfgXASqZGvH0hsrzqa3Z_8wD.Xs-Ud3gzBZg5R0WUr2A1mBY60_gAitDNm3l9J38jiLME2k0vqpaA7PplDvXiOwmg",
     "audience": "panopticon-test",
     "revision": 8,
     "jwks": {
@@ -18,14 +13,14 @@
         {
           "kid": "key-20",
           "kty": "EC",
-          "crv": "P-256",
-          "alg": "ES256",
+          "crv": "P-384",
+          "alg": "ES384",
           "use": "sig",
           "key_ops": [
             "verify"
           ],
-          "x": "g6Aak3g5W6ubzWoK0DzFbVbmsZJQRlqUojTcTGso2po",
-          "y": "duSbbeL3MjSual651hK3XJ8iArtpI_VP-CQKqob2QLg",
+          "x": "YFUI7ALFNLzu6UhMhghtITmEnisRwanKHigI3sLq8WGsihBdcNT4XFBZm-WACmI_",
+          "y": "UVjuh5YqxrgfAKEDuFQ6Bzgbdjmjpl8TU67xG3MxBt3pLpm3jeNntI4jjDja2O7d",
           "notBefore": 1699999000,
           "notAfter": 1700001000
         }
@@ -36,14 +31,14 @@
         "jwk": {
           "kid": "key-19",
           "kty": "EC",
-          "crv": "P-256",
-          "alg": "ES256",
+          "crv": "P-384",
+          "alg": "ES384",
           "use": "sig",
           "key_ops": [
             "verify"
           ],
-          "x": "y20oYRAsDCXOObfBcQjFB3gsRSJXiEiVwfx7dKsD7YM",
-          "y": "WNdhSyTZ71FcNecQDW1s5KSWcW4w-j4D45FQdSvOzao",
+          "x": "jUgdq5EryKsWhYohHXULd-B9vsyobNmwEjkLQwRnqr9ZyGUQYIAcDpWZ5ocT9dQb",
+          "y": "oVkv8BIUYIV76Z8qYGaQULIpG2ihA5qgWUsy_XrcDowR_7pWCABOZGmVsH515SJF",
           "notBefore": 1699999000,
           "notAfter": 1700001000
         },
@@ -53,14 +48,14 @@
         "jwk": {
           "kid": "key-20",
           "kty": "EC",
-          "crv": "P-256",
-          "alg": "ES256",
+          "crv": "P-384",
+          "alg": "ES384",
           "use": "sig",
           "key_ops": [
             "verify"
           ],
-          "x": "g6Aak3g5W6ubzWoK0DzFbVbmsZJQRlqUojTcTGso2po",
-          "y": "duSbbeL3MjSual651hK3XJ8iArtpI_VP-CQKqob2QLg",
+          "x": "YFUI7ALFNLzu6UhMhghtITmEnisRwanKHigI3sLq8WGsihBdcNT4XFBZm-WACmI_",
+          "y": "UVjuh5YqxrgfAKEDuFQ6Bzgbdjmjpl8TU67xG3MxBt3pLpm3jeNntI4jjDja2O7d",
           "notBefore": 1699999000,
           "notAfter": 1700001000
         },
