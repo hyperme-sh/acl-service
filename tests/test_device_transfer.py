@@ -1,5 +1,6 @@
 """Transfer HTTP/configuration units; no external services."""
 import asyncio
+from base64 import urlsafe_b64encode
 import copy
 import json
 from io import BytesIO
@@ -8,6 +9,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import FastAPI
 from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.device_transfer import request_value
@@ -18,8 +20,20 @@ from acl_service.interfaces.api.device_transfer_routes import router
 TENANT=UUID('12345678-1234-1234-1234-123456789abc')
 OWNER='a'*43+'.'+'b'*43
 SCOPE={'tenant':str(TENANT),'application':'app','audience':'test','sourceOrigin':'https://a.example','destinationOrigin':'https://b.example'}
-IDENTITY={'principal':OWNER,'pub':OWNER,'epub':OWNER,'rotationSeq':0}
+def _fixture_point(curve):
+    point = ec.derive_private_key(1, curve).public_key().public_numbers()
+    width = curve.key_size // 8
+    return '.'.join(urlsafe_b64encode(n.to_bytes(width)).decode().rstrip('=') for n in (point.x, point.y))
+
+
+IDENTITY={'principal':OWNER,'pub':OWNER,'epub':_fixture_point(ec.SECP256R1()),'rotationSeq':0}
 BODY={'scope':SCOPE,'identity':IDENTITY}
+
+
+@pytest.mark.parametrize('epub', [_fixture_point(ec.SECP384R1()), 'A' * 43 + '.' + 'A' * 43])
+def test_transfer_refuses_wrong_curve_or_off_curve_encryption_point(epub):
+    with pytest.raises(ValueError, match='invalid encryption key'):
+        request_value('state', {**BODY, 'identity': {**IDENTITY, 'epub': epub}})
 
 
 def setup():
