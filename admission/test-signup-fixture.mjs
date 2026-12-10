@@ -14,16 +14,21 @@ const jwk = {...witness.publicKey.export({format: 'jwk'}), kid: 'signup-witness'
   alg: 'ES384', use: 'sig', key_ops: ['verify'], notBefore: at - 60, notAfter: at + 600};
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const order = BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973');
-function freshKey() {
-  const key = createECDH('prime256v1');
+function freshKey(curve = 'secp384r1') {
+  const key = createECDH(curve);
   key.generateKeys();
   return key;
 }
 
+function signingScalar(key) {
+  return Buffer.from(key.getPrivateKey('hex').padStart(96, '0'), 'hex');
+}
+
 function sample(wallet, role, signing = freshKey()) {
   const principal = take(principalFromSec1(signing.getPublicKey()));
-  const epub = take(principalFromSec1(freshKey().getPublicKey()));
-  const withSigningKey = bytes => take(signWithKeyring(signing.getPrivateKey(), bytes, principal));
+  const wrappingPoint = freshKey('prime256v1').getPublicKey();
+  const epub = wrappingPoint.subarray(1,33).toString('base64url') + '.' + wrappingPoint.subarray(33).toString('base64url');
+  const withSigningKey = bytes => take(signWithKeyring(signingScalar(signing), bytes, principal));
   const genesis = {v: 1, kind: 'genesis-epub', issuedAt: at, principal, epub,
     keySig: withSigningKey(take(lengthPrefixed(['sociacl-genesis-epub-v1', principal, epub, String(at)])))};
   const content = b64({alg: 'ES384', kid: jwk.kid, typ: 'JWT'}) + '.' +
@@ -76,10 +81,10 @@ if (fixture) {
   const owner = first.body.principal;
   const fixtureForum = 'forum_' + formatPrincipalKey(owner) + '_' + '04'.repeat(16);
   const {genesis, peerBinding} = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
-  const ordinaryKey = Buffer.alloc(32);
-  ordinaryKey[31] = 1;
+  const ordinaryKey = Buffer.alloc(48);
+  ordinaryKey[47] = 1;
   const successor = sample(freshWallet(), 'successor-agent');
-  const firstGrant = delegation(fixtureForum, owner, ownerKey.getPrivateKey(), other.body.principal);
+  const firstGrant = delegation(fixtureForum, owner, signingScalar(ownerKey), other.body.principal);
   const successorGrant = delegation(forum, genesis, ordinaryKey, successor.body.principal);
 
   Object.assign(output, {
@@ -88,7 +93,7 @@ if (fixture) {
     duplicatePrincipal: sample(freshWallet(), 'successor-agent', agentKey),
     duplicateWallet: sample(agentWallet, 'successor-agent'),
     baseForumRow: ownership(forum, genesis, ordinaryKey),
-    fixtureForumRow: ownership(fixtureForum, owner, ownerKey.getPrivateKey()),
+    fixtureForumRow: ownership(fixtureForum, owner, signingScalar(ownerKey)),
     firstGrant, successorGrant, successorRevocation: revocation(successorGrant, ordinaryKey),
     ordinaryGrant: delegation(forum, genesis, ordinaryKey, peerBinding.principal),
   });
