@@ -5,5 +5,5 @@
   "type": "module",
   "exports": {".": {"types": "./index.d.ts", "import": "./index.mjs"}},
   "files": ["index.mjs", "index.d.ts"],
-  "peerDependencies": {"sociacl-ids": "^0.11.7", "sea-device-link": "0.0.0"}
+  "peerDependencies": {"sociacl-ids": "^0.12.0", "sea-device-link": "0.0.0"}
 }

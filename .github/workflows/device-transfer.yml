@@ -40,7 +40,7 @@ jobs:
       - name: Verify the vendored group package matches the upstream sources
         run: cmp "$RUNNER_TEMP/sociacl-0.2.0.tgz" admission/vendor/sociacl-0.2.0.tgz
       - run: npm ci --prefix admission --ignore-scripts --no-audit
-      - run: npm ci --prefix sociacl-transfer-source/typescript/ids --ignore-scripts && npm run --prefix sociacl-transfer-source/typescript/ids build
+      - run: npm ci --prefix sociacl-transfer-source/typescript/ids --ignore-scripts
       - run: npm ci --prefix sdk-transfer-source/packages/sea-device-link --ignore-scripts && npm run --prefix sdk-transfer-source/packages/sea-device-link build
       - run: node browser/device-transfer/check.mjs
         env:
