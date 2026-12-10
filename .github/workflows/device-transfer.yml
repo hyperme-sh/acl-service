@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hyperme-sh/controlplane-sdk
-          ref: 006611d80fe60b303288447204271cde5ba35332
+          ref: f4fe32b15a193240bf3b98f1aa05bd000cc7bfdd
           path: sdk-transfer-source
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
