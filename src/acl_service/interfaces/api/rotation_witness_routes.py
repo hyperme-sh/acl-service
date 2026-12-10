@@ -2,7 +2,6 @@
 import asyncio
 import json
 import hashlib
-import re
 import threading
 import subprocess
 from uuid import UUID
@@ -11,6 +10,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from auth_service.schemas import AuthMeResponse
 from acl_service.deps import get_current_user, require_matched_tenant
+from acl_service.domain.device_transfer import principal_value, validate_encryption_key
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.interfaces.api.contact_routes import connected_result
 from acl_service.interfaces.api.private_wrap_routes import PRIVATE, refused
@@ -101,8 +101,10 @@ async def _rotation(request, tenant, user, action):
                     head = result['head']
                     if (type(result['present']) is not bool or type(head) is not dict or
                             set(head) != {'sequence','currentKey','currentEpub'} or type(head['sequence']) is not int or
-                            not 0 <= head['sequence'] <= 9007199254740991 or
-                            any(not isinstance(head[key],str) or re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}',head[key]) is None for key in ('currentKey','currentEpub'))):raise ValueError()
+                            not 0 <= head['sequence'] <= 9007199254740991):
+                        raise ValueError()
+                    principal_value(head['currentKey'])
+                    validate_encryption_key(head['currentEpub'])
             return JSONResponse(result, headers=PRIVATE)
     except AdmissionRejected: raise refused(403, 'Rotation refused') from None
     except HistoryConflict: raise refused(409, 'Rotation changed') from None

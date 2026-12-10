@@ -12,7 +12,7 @@ def principal_value(value):
     return value
 
 
-def _validate_encryption_key(value):
+def validate_encryption_key(value):
     if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}', value):
         raise ValueError('invalid encryption key')
     coordinates = [urlsafe_b64decode(part + '=') for part in value.split('.')]
@@ -42,7 +42,7 @@ def identity_value(identity):
     if type(identity) is not dict or set(identity) != {'principal','pub','epub','rotationSeq'}: raise ValueError('invalid identity')
     principal_value(identity['principal'])
     principal_value(identity['pub'])
-    _validate_encryption_key(identity['epub'])
+    validate_encryption_key(identity['epub'])
     if type(identity['rotationSeq']) is not int or not 0 <= identity['rotationSeq'] <= 1024: raise ValueError('invalid sequence')
     return identity
 

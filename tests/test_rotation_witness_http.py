@@ -1,10 +1,12 @@
 """Prepared transport contracts; ASGI authentication and signing are substituted."""
 import asyncio
+from base64 import urlsafe_b64encode
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import FastAPI
 from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
@@ -25,6 +27,14 @@ def setup():
     app.state.rotation_witness_slots=asyncio.Semaphore(1)
     app.state.rate_limiter=SimpleNamespace(allow=lambda *_:True)
     return app,source,user
+
+
+def _encryption_point(curve):
+    point = ec.derive_private_key(1, curve).public_key().public_numbers()
+    return '.'.join(urlsafe_b64encode(c.to_bytes(curve.key_size // 8)).decode().rstrip('=') for c in (point.x, point.y))
+
+
+EPUB = _encryption_point(ec.SECP256R1())
 
 
 @pytest.mark.asyncio
@@ -109,7 +119,7 @@ async def test_publication_routes_bind_subject_and_exact_records_and_results():
     digest=hashlib.sha256(json.dumps(body,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     source.publish_wallet_rotation.return_value={'recordHash':digest}
     point='a'*43+'.'+'b'*43
-    good={'recordHash':digest,'present':True,'head':{'sequence':1,'currentKey':point,'currentEpub':point}}
+    good={'recordHash':digest,'present':True,'head':{'sequence':1,'currentKey':point,'currentEpub':EPUB}}
     source.wallet_rotation_state.return_value=good
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://unit') as client:
         async def publish(value=body):return await client.post('/acl/sociacl/rotation/wallet/publish',json=value)
@@ -130,7 +140,9 @@ async def test_publication_routes_bind_subject_and_exact_records_and_results():
         source.publish_wallet_rotation.return_value={'recordHash':'0'*64};assert (await publish()).status_code==503
         for invalid in (None,{'recordHash':digest},dict(good,present=1),dict(good,head={}),
                         dict(good,head={**good['head'],'sequence':True}),dict(good,head={**good['head'],'sequence':-1}),
-                        dict(good,head={**good['head'],'currentKey':'invalid'}),dict(good,head={**good['head'],'currentEpub':None})):
+                        dict(good,head={**good['head'],'currentKey':'invalid'}),dict(good,head={**good['head'],'currentEpub':None}),
+                        dict(good,head={**good['head'],'currentEpub':_encryption_point(ec.SECP384R1())}),
+                        dict(good,head={**good['head'],'currentEpub':'A'*43+'.'+'A'*43})):
             source.wallet_rotation_state.return_value=invalid;assert (await read()).status_code==503
         user.scopes=[];assert (await publish()).status_code==403;assert (await read()).status_code==403
 
@@ -146,7 +158,7 @@ async def test_supported_retained_link_capacity_for_all_rotation_routes():
     point='a'*43+'.'+'b'*43
     source.publish_wallet_rotation.return_value={'recordHash':digest}
     source.wallet_rotation_state.return_value={'recordHash':digest,'present':True,
-        'head':{'sequence':1,'currentKey':point,'currentEpub':point}}
+        'head':{'sequence':1,'currentKey':point,'currentEpub':EPUB}}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://unit') as client:
         for suffix,body in [('',request),('/publish',record),('/state',{'record':record})]:
             assert len(json.dumps(body).encode())>65536
