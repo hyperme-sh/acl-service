@@ -38,7 +38,7 @@ def admit_first_media_owner(store, grant, genesis, signature, *, resolve_owner, 
         raise AdmissionRejected('invalid first owner scope') from None
     now=int(clock())
     if (grant.tenant!=store.tenant or grant.source!=store.source
-            or type(grant.principal) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}',grant.principal)
+            or type(grant.principal) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}',grant.principal)
             or type(grant.nonce) is not str or not re.fullmatch(r'[a-f0-9]{64}',grant.nonce)
             or type(grant.expires_at) is not int or not now<grant.expires_at<=now+60):
         raise AdmissionRejected('invalid first owner grant')

@@ -12,7 +12,7 @@ SOURCE = '98f35fce-a5c1-59e6-b874-dd6410b5b531'
 # Public key of the synthetic startup-nightly Contacts fixture in Infra.
 CONTACTS_PRINCIPAL = ('nkEr_c-bs6Ajd8-qBskS_YzwIMI5qmWe7xJO0TYuXMs.'
                       'Xthq9PzemRt9cZWEMIrKf-0SUAopz8T_nHDAYIulH84')
-SEA_KEY = re.compile(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}')
+SEA_KEY = re.compile(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}')
 
 
 @dataclass(frozen=True)

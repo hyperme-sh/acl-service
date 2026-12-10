@@ -1277,7 +1277,7 @@ class MediaSource:
     def _owner_catalog(self, tenant, writer, page, cancel, *, cleanup=False):
         if tenant != self.tenant or type(writer) is not str or type(page) is not int or not 0 <= page < 16:
             raise AdmissionRejected('invalid media catalog request')
-        if re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}',writer) is None:
+        if re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}',writer) is None:
             raise AdmissionRejected('invalid media catalog owner')
         coordinates = [base64.b64decode(part+'=',altchars=b'-_',validate=True) for part in writer.split('.')]
         if any(base64.urlsafe_b64encode(raw).decode().rstrip('=') != part for raw,part in zip(coordinates,writer.split('.'))):

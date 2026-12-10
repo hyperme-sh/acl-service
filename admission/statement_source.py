@@ -51,7 +51,7 @@ def forum_update(value):
                 raise ValueError()
         except ValueError:
             raise AdmissionRejected("invalid forum update binding") from None
-    for field, maximum in (("forumId", 256), ("principal", 128), ("statementId", 256), ("signature", 32768)):
+    for field, maximum in (("forumId", 256), ("principal", 129), ("statementId", 256), ("signature", 32768)):
         if not isinstance(value[field], str) or not 0 < len(value[field]) <= maximum:
             raise AdmissionRejected("invalid signed forum update")
     if not value["signature"].startswith("SEA") or type(value["sequence"]) is not int or not 0 < value["sequence"] <= 2**53 - 1:
@@ -362,7 +362,7 @@ class StatementSource:
         fixture = squad_fixture_binding(body["fixture"], signup=True) if "fixture" in body else None
         for field, pattern in (
             ("wallet", r"0x[0-9a-f]{40}"),
-            ("principal", r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}"),
+            ("principal", r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}"),
             ("nonce", r"[0-9a-f]{64}"),
             ("signature", r"[A-Za-z0-9_-]{86}"),
         ):
