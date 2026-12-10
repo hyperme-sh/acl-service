@@ -51,10 +51,10 @@ def install_owner_schema(engine, tenants, *, statement_bindings_file=None):
         if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 2")) is None:
             db.exec_driver_sql(migrations.joinpath("0002_owner_policy.sql").read_text())
             db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (2)")
-        if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 3")) is None:
-            db.exec_driver_sql(migrations.joinpath("0003_es384_principal.sql").read_text())
-            db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (3)")
         _install_network_history(db, "acl_runtime")
+        if db.scalar(text("SELECT 1 FROM acl_service.schema_revisions WHERE revision = 4")) is None:
+            db.exec_driver_sql(migrations.joinpath("0004_es384_principal.sql").read_text())
+            db.exec_driver_sql("INSERT INTO acl_service.schema_revisions VALUES (4)")
         db.execute(text("INSERT INTO acl_service.service_tenants (tenant_id) VALUES (:id) ON CONFLICT DO NOTHING"),
                    [{"id": tenant} for tenant in tenant_ids])
 
