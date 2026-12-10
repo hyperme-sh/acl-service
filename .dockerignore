@@ -7,6 +7,7 @@
 !src/**
 !scripts/
 !scripts/install-image-runtime.py
+!scripts/extract-sociacl-release.sh
 **/__pycache__/
 **/*.pyc
 !admission/

@@ -46,13 +46,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
-      - name: Check out the matching SociACL recipient contract
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: FyberLabs/SociACL
-          ref: refs/tags/sociacl-v0.2.0
-          path: sociacl-client
-          persist-credentials: false
+      - name: Extract the verified SociACL release
+        run: bash scripts/extract-sociacl-release.sh admission sociacl-client
       - name: Exercise signed ciphertext HTTP writes with the pinned verifier
         env:
           SOCIACL_SOURCE: ${{ github.workspace }}/sociacl-client

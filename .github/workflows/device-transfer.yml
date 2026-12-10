@@ -13,12 +13,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: FyberLabs/SociACL
-          ref: refs/tags/sociacl-v0.2.0
-          path: sociacl-transfer-source
-          persist-credentials: false
+      - name: Extract the verified SociACL release
+        run: bash scripts/extract-sociacl-release.sh admission sociacl-transfer-source
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hyperme-sh/controlplane-sdk
