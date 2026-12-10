@@ -1,7 +1,7 @@
 // Internal protocol. The adapter loads head, generation and rows from trusted storage.
 import {createHash, createPublicKey, verify} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {parseObjectId, parsePrincipalId} from 'sociacl-ids';
+import {parseEncryptionPublicKey, parseObjectId, parsePrincipalId} from 'sociacl-ids';
 
 // Same serialized keyring and envelope bounds as SociACL contract/keyring-limits.ts.
 const keyringMax = 512 * 1024;
@@ -64,7 +64,7 @@ function apply({principal, kind, head, generation, rows, operation}) {
       const row = operation.row;
       fields(row, ['principal','wrapId','epub','class','ciphertextHex','signature']);
       requireValue(row.principal === principal && parseObjectId(row.wrapId).ok &&
-        parsePrincipalId(row.epub).ok && ['genesis','delivery'].includes(row.class) &&
+        parseEncryptionPublicKey(row.epub).ok && ['genesis','delivery'].includes(row.class) &&
         hex(row.ciphertextHex, deliveryMax) && hex(row.signature, 96) && row.signature.length === 192);
       const old = rows[row.wrapId];
       requireValue(old ? old.class === row.class : Object.keys(rows).length < 64);
@@ -84,7 +84,7 @@ function apply({principal, kind, head, generation, rows, operation}) {
       const row = operation.row;
       fields(row, ['principal','rotationSeq','signingPub','epub','bytesHex']);
       requireValue(row.principal === principal && parsePrincipalId(row.signingPub).ok &&
-        parsePrincipalId(row.epub).ok && hex(row.bytesHex, recoveryMax));
+        parseEncryptionPublicKey(row.epub).ok && hex(row.bytesHex, recoveryMax));
       const bytes = Buffer.from(row.bytesHex, 'hex');
       // Passphrase and recovery-code copies share the bounded opaque header.
       requireValue(bytes.length >= recoveryHeaderBytes && (bytes[0] === 1 || bytes[0] === 2) &&
