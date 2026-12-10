@@ -51,7 +51,7 @@ test('fixture retirement removes incoming delegations and their cancellations', 
   const fixtureAgent = records.delegations[0].record.agent;
   const fixture = [records.delegations[0], records.revocations[0]];
   const ordinary = structuredClone(records.delegations[1]);
-  const key = createECDH('prime256v1');
+  const key = createECDH('secp384r1');
   ordinary.record.agent = principalFromSec1(key.generateKeys()).value;
   const signer = Buffer.alloc(48);
   signer[47] = 1;
