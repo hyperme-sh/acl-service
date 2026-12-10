@@ -53,7 +53,7 @@ test('refreshed parent ownership survives real signing-key rotation with retaine
     ? {ok:true,value:historyState(principal,rotations.filter(row=>row.issuedAt<=until),at,until)}
     : {ok:false,reason:'missing-history'};
   function ownership(n, issuedAt, object = forum) {
-    const privateKey = new Uint8Array(32); privateKey[31] = n;
+    const privateKey = new Uint8Array(48); privateKey[47] = n;
     const record = {object,owner:f.genesis,issuedAt};
     const signed = signWithKeyring(privateKey,objectRecordBytes(record),n === 1 ? f.genesis : rotations[0].nextKey);
     assert.ok(signed.ok); record.sig = signed.value;
@@ -63,7 +63,7 @@ test('refreshed parent ownership survives real signing-key rotation with retaine
   const {statementGraph} = await import('./statement-graph.mjs');
   const room = forum.replace('forum_', 'room_'), oldRoom = ownership(1,1700000010,room), freshRoom = ownership(2,1700000040,room);
   const grant = {object:room,owner:f.genesis,accessor:f.genesis,stated:1,from:f.now,until:f.now+30,hamState:f.now,issuedAt:f.now};
-  const nextSecret = new Uint8Array(32); nextSecret[31]=2;
+  const nextSecret = new Uint8Array(48); nextSecret[47]=2;
   grant.sig=signWithKeyring(nextSecret,seeGrantBytes(grant),rotations[0].nextKey).value;
   const candidate={kind:'see',soul:grantSoul(f.genesis,room,f.genesis),record:grant};
   const account={genesis:f.binding,rotations,links:context.links,ownRevokes:[],entries:[f.oidc,...rotations]};
@@ -97,8 +97,8 @@ test('a current forum owner can append one fresh signed contributor pair under t
   const contextFor = account => ({jwks: f.jwks, policy: f.policy, pinnedIss: new Set(f.pinnedIss),
     links: account.links, revocations: [], genesisEpubBindings: [account.genesis], now: f.now,
     history: () => ({ok: false, reason: 'missing-history'})});
-  const scalar = Buffer.alloc(32);
-  scalar[31] = 2;
+  const scalar = Buffer.alloc(48);
+  scalar[47] = 2;
   const sessionKey = rows[0].record.nextKey;
   const at = f.now;
   const makeGrant = (kind, patch = {}, key = sessionKey, secret = scalar) => {
@@ -126,7 +126,7 @@ test('a current forum owner can append one fresh signed contributor pair under t
   assert.throws(() => append(pair, rows.slice(0, 1)), /missing-parent-owner/);
   assert.throws(() => append(pair, rows, {forumUpdate: {}}), /statement-denied/);
   assert.throws(() => append(pair, [...rows, makeGrant('post', {stated: 0})]), /contributor-grant-changed/);
-  scalar[31] = 1;
+  scalar[47] = 1;
   const retired = makeGrant('see', {issuedAt: at - 2, hamState: at - 2, from: at - 2, until: at - 2 + 86400}, f.genesis);
   assert.throws(() => append([retired, pair[1]]), /retired-key/);
 });
