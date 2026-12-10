@@ -1,12 +1,27 @@
 """Bounded public transfer authority request shapes. Times use SDK milliseconds."""
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 import re
 from urllib.parse import urlsplit
+from cryptography.hazmat.primitives.asymmetric import ec
+
 from acl_service.infrastructure.contact_journal import PRINCIPAL
 
 
 def principal_value(value):
     if type(value) is not str or PRINCIPAL.fullmatch(value) is None: raise ValueError('invalid principal')
     return value
+
+
+def _validate_encryption_key(value):
+    if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}', value):
+        raise ValueError('invalid encryption key')
+    coordinates = [urlsafe_b64decode(part + '=') for part in value.split('.')]
+    if '.'.join(urlsafe_b64encode(part).decode().rstrip('=') for part in coordinates) != value:
+        raise ValueError('invalid encryption key')
+    try:
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), b'\x04' + b''.join(coordinates))
+    except ValueError:
+        raise ValueError('invalid encryption key') from None
 
 
 def scope_value(scope):
@@ -25,7 +40,9 @@ def scope_value(scope):
 
 def identity_value(identity):
     if type(identity) is not dict or set(identity) != {'principal','pub','epub','rotationSeq'}: raise ValueError('invalid identity')
-    for key in ('principal','pub','epub'): principal_value(identity[key])
+    principal_value(identity['principal'])
+    principal_value(identity['pub'])
+    _validate_encryption_key(identity['epub'])
     if type(identity['rotationSeq']) is not int or not 0 <= identity['rotationSeq'] <= 1024: raise ValueError('invalid sequence')
     return identity
 
