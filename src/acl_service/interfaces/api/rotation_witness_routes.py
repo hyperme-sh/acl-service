@@ -2,7 +2,6 @@
 import asyncio
 import json
 import hashlib
-import re
 import threading
 import subprocess
 from uuid import UUID

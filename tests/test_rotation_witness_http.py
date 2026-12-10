@@ -1,12 +1,12 @@
 """Prepared transport contracts; ASGI authentication and signing are substituted."""
 import asyncio
 from base64 import urlsafe_b64encode
-from cryptography.hazmat.primitives.asymmetric import ec
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import FastAPI
 from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
