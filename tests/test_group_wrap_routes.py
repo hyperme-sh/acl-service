@@ -12,7 +12,7 @@ from acl_service.domain.history_store import AdmissionRejected,HistoryConflict
 from acl_service.domain.group_wrap import DeliveredGroupWrap,GroupWrapRejected
 from acl_service.interfaces.api import group_wrap_routes as routes
 
-RECORD={'predicate':'same-group','set':'set_p_'+'a'*128+'_'+'b'*32}
+RECORD={'predicate':'same-group','set':'set_p_'+'a'*192+'_'+'b'*32}
 PATH='/acl/sociacl/media/groups/'
 
 @pytest.fixture

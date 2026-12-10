@@ -1,13 +1,9 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.100.1-bookworm AS epoch-verifier
 WORKDIR /source
-COPY admission/sociacl-native.rev /tmp/sociacl-native.rev
-RUN revision=$(cat /tmp/sociacl-native.rev) \
-    && echo "$revision" | grep -Eq '^[0-9a-f]{40}$' \
-    && git init . \
-    && git fetch --depth=1 https://github.com/FyberLabs/SociACL.git "$revision" \
-    && git checkout --detach FETCH_HEAD \
-    && test "$(git rev-parse HEAD)" = "$revision" \
+COPY admission/sociacl-native.version admission/sociacl-native.sha256 /tmp/
+COPY scripts/extract-sociacl-release.sh /tmp/
+RUN bash /tmp/extract-sociacl-release.sh /tmp /source \
     && cargo build --release -p sociacl-c --locked
 COPY admission/network-history.rs /source/crates/sociacl-ids/src/bin/acl-network-history.rs
 RUN cargo build --locked --release -p sociacl-ids --bin acl-network-history
@@ -32,7 +28,7 @@ CMD ["python", "-m", "unittest", "-v", "test_epoch_native"]
 FROM node:26.14.0-bookworm-slim AS verifier
 WORKDIR /opt/acl-admission
 COPY admission/package.json admission/package-lock.json ./
-COPY admission/vendor/sociacl-ids-0.11.7.tgz admission/vendor/sociacl-0.1.0.tgz ./vendor/
+COPY admission/vendor/sociacl-ids-0.12.0.tgz admission/vendor/sociacl-0.2.0.tgz ./vendor/
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY scripts/prepare_node_notices.mjs /tmp/prepare_node_notices.mjs
 COPY notices/npm /tmp/npm-notices

@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,
 import acl_service.infrastructure.rotation_witness_bindings as bindings
 
 TENANT='12345678-1234-1234-1234-123456789abc'
-ROW=dict(tenant=TENANT,subject='owner',principal='a'*43+'.'+'b'*43,postgresFile='/source',policyFile='/policy',kid='key',signingKeyFile='/key')
+ROW=dict(tenant=TENANT,subject='owner',principal='a'*64+'.'+'b'*64,postgresFile='/source',policyFile='/policy',kid='key',signingKeyFile='/key')
 
 
 @pytest.fixture

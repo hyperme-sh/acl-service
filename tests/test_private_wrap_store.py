@@ -141,7 +141,7 @@ class AllocatedWrapStoreTests(IsolatedAsyncioTestCase):
     async def test_object_bound_routes_and_exact_digest_retry(self):
         import base64
         from acl_service.infrastructure.allocated_wrap_store import AllocatedWrapStore
-        media='media_p_'+'ab'*64+'_'+'c'*32
+        media='media_p_'+'ab'*96+'_'+'c'*32
         client=Mock(aclose=AsyncMock())
         root=AllocatedWrapStore('https://storage.example',TENANT,'secret',client=client)
         for bad in (None,'media_other',media+'/escape',media.upper()):
@@ -153,7 +153,7 @@ class AllocatedWrapStoreTests(IsolatedAsyncioTestCase):
             self.assertEqual(await bound.create_or_reconcile(REV,PAYLOAD),REV)
             args,kwargs=client.stream.call_args
             self.assertEqual(args,('PUT','https://storage.example/api/v1/storage/media/payloads/'+media+'/wrap/'+REV))
-            owner=base64.urlsafe_b64encode(bytes.fromhex('ab'*32)).rstrip(b'=').decode()
+            owner=base64.urlsafe_b64encode(bytes.fromhex('ab'*48)).rstrip(b'=').decode()
             self.assertEqual(kwargs['headers']['X-Media-Owner'],owner+'.'+owner)
             self.assertEqual(kwargs['headers']['X-Tenant-ID'],TENANT)
         client.stream.return_value=Response()

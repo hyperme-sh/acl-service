@@ -119,7 +119,7 @@ def test_first_media_owner_exact_retry_with_contacts(case, accepted):
     from acl_service.infrastructure.postgres_history_store import PostgresHistoryStore
 
     principal = 'owner'
-    contacts = 'a' * 43 + '.' + 'b' * 43
+    contacts = 'a' * 64 + '.' + 'b' * 64
     genesis = b'original-genesis'
     db = Mock()
     guard = Mock()

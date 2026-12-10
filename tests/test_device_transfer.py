@@ -18,7 +18,7 @@ from acl_service.infrastructure.device_transfer_bindings import DeviceTransferBi
 from acl_service.interfaces.api.device_transfer_routes import router
 
 TENANT=UUID('12345678-1234-1234-1234-123456789abc')
-OWNER='a'*43+'.'+'b'*43
+OWNER='a'*64+'.'+'b'*64
 SCOPE={'tenant':str(TENANT),'application':'app','audience':'test','sourceOrigin':'https://a.example','destinationOrigin':'https://b.example'}
 def _fixture_point(curve):
     point = ec.derive_private_key(1, curve).public_key().public_numbers()

@@ -6,6 +6,6 @@ const grant=JSON.parse(readFileSync(0,'utf8'));
 const id=linkId(f.binding);if(!id.ok)throw Error(id.reason);
 const bytes=lengthPrefixed(['acl-service-history-enrollment-v1',grant.authority,f.genesis,grant.nonce,String(grant.expires_at),id.value]);
 if(!bytes.ok)throw Error(bytes.reason);
-const key=new Uint8Array(32);key[31]=1;
+const key=new Uint8Array(48);key[47]=1;
 try {const signed=signWithKeyring(key,bytes.value,f.genesis);if(!signed.ok)throw Error(signed.reason);console.log(JSON.stringify(signed.value));}
 finally {key.fill(0);}

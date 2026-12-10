@@ -1,4 +1,4 @@
-import {historyState, linkId} from 'sociacl-ids';
+import {historyState, linkId, parseEncryptionPublicKey, parsePrincipalId} from 'sociacl-ids';
 import {validateKeyring} from 'sociacl-ids/keyring';
 function hasExactFields(value, fields) {
   return Object.keys(value).length === fields.length &&
@@ -13,7 +13,7 @@ const stable = value => JSON.stringify(value, function(_,v) {
 function publicIdentity(value) {
   if (!value || !hasExactFields(value, ['epub', 'principal', 'pub', 'rotationSeq'])) refused();
   const {principal,pub,epub,rotationSeq}=value;
-  if (![principal,pub,epub].every(v=>typeof v==='string' && /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/.test(v))
+  if (!parsePrincipalId(principal).ok || !parsePrincipalId(pub).ok || !parseEncryptionPublicKey(epub).ok
       || !Number.isSafeInteger(rotationSeq) || rotationSeq<0 || rotationSeq>1024) refused();
   return {principal,pub,epub,rotationSeq};
 }

@@ -25,7 +25,7 @@ def enroll_test_vault_owner(store, *, manifest, declaration, grant_for, trust_at
     if (len(tenants) != 1 or tenants[0].get('id') != tenant
             or (getattr(store, 'tenant', None), getattr(store, 'source', None)) != (tenant, source)
             or not valid_scope or not isinstance(owner, str)
-            or re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}', owner) is None
+            or re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}', owner) is None
             or not isinstance(vault_id, str) or re.fullmatch(r'[a-f0-9]{64}', vault_id) is None
             or not callable(guard)):
         raise AdmissionRejected('vault owner or authority scope differs')

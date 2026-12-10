@@ -14,7 +14,7 @@ from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.domain.history_store import HistoryConflict
 from acl_service.interfaces.api.contact_routes import ContactBinding, router
 
-OWNER='a'*43+'.'+'b'*43
+OWNER='a'*64+'.'+'b'*64
 TENANT=UUID('12345678-1234-1234-1234-123456789abc')
 
 
@@ -133,7 +133,7 @@ async def test_run_contacts_requires_a_current_and_explicit_reader(monkeypatch):
         assert (await client.post(url, json=request)).status_code == 403
         state = {'run': '1-1-s3rch-device-transfer', 'generation': 'a' * 64,
                  'scope': {'suite': 's3rch-device-transfer', 'tenant': str(TENANT)}}
-        assert (await client.post(url, json={**request, 'reader': 'c' * 43 + '.' + 'd' * 43})).status_code == 403
+        assert (await client.post(url, json={**request, 'reader': 'c' * 64 + '.' + 'd' * 64})).status_code == 403
         source.read.assert_not_called()
         assert (await client.post(url, json=request)).status_code == 200
         assert source.read.call_args.args[:5] == (str(TENANT), OWNER, OWNER, 'vault', 100)

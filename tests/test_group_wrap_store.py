@@ -6,7 +6,7 @@ class GroupWrapStoreTests(IsolatedAsyncioTestCase):
     async def test_object_bound_routes_and_exact_digest_retry(self):
         import base64
         from acl_service.infrastructure.group_wrap_store import GroupWrapStore
-        media='set_p_'+'ab'*64+'_'+'c'*32
+        media='set_p_'+'ab'*96+'_'+'c'*32
         client=Mock(aclose=AsyncMock())
         root=GroupWrapStore('https://storage.example',TENANT,'secret',client=client)
         for bad in (None,'media_other',media+'/escape',media.upper()):
@@ -18,7 +18,7 @@ class GroupWrapStoreTests(IsolatedAsyncioTestCase):
             self.assertEqual(await bound.create_or_reconcile(REV,PAYLOAD),REV)
             args,kwargs=client.stream.call_args
             self.assertEqual(args,('PUT','https://storage.example/api/v1/storage/groups/wraps/'+media+'/'+REV))
-            owner=base64.urlsafe_b64encode(bytes.fromhex('ab'*32)).rstrip(b'=').decode()
+            owner=base64.urlsafe_b64encode(bytes.fromhex('ab'*48)).rstrip(b'=').decode()
             self.assertEqual(kwargs['headers']['X-Group-Owner'],owner+'.'+owner)
             self.assertEqual(kwargs['headers']['X-Tenant-ID'],TENANT)
         client.stream.return_value=Response()

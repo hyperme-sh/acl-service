@@ -23,7 +23,7 @@ jobs:
         working-directory: admission
         run: |
           python3 -m venv "$RUNNER_TEMP/statement-coverage"
-          "$RUNNER_TEMP/statement-coverage/bin/pip" install coverage==7.6.1
+          "$RUNNER_TEMP/statement-coverage/bin/pip" install coverage==7.6.1 cryptography==50.0.2
           PYTHONPATH=../src "$RUNNER_TEMP/statement-coverage/bin/python" -m coverage run --branch --source=statement_source -m unittest test_statement_source
           "$RUNNER_TEMP/statement-coverage/bin/python" -m coverage report -m
       - name: Signed recovery source unit coverage

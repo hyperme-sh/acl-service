@@ -10,6 +10,8 @@ import threading
 import time
 from uuid import UUID
 
+from cryptography.hazmat.primitives.asymmetric import ec
+
 from statement_source import StatementSource, encoded
 from history_admission import HistoryAdmission, _record, _peer_inputs
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
@@ -1277,11 +1279,13 @@ class MediaSource:
     def _owner_catalog(self, tenant, writer, page, cancel, *, cleanup=False):
         if tenant != self.tenant or type(writer) is not str or type(page) is not int or not 0 <= page < 16:
             raise AdmissionRejected('invalid media catalog request')
-        if re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}',writer) is None:
+        if re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}',writer) is None:
             raise AdmissionRejected('invalid media catalog owner')
-        coordinates = [base64.b64decode(part+'=',altchars=b'-_',validate=True) for part in writer.split('.')]
-        if any(base64.urlsafe_b64encode(raw).decode().rstrip('=') != part for raw,part in zip(coordinates,writer.split('.'))):
-            raise AdmissionRejected('invalid media catalog owner')
+        coordinates = [base64.b64decode(part,altchars=b'-_',validate=True) for part in writer.split('.')]
+        try:
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), b'\x04' + b''.join(coordinates))
+        except ValueError:
+            raise AdmissionRejected('invalid media catalog owner') from None
         prefix = 'media_p_' + b''.join(coordinates).hex() + '_'
         at = int(self.clock()); self._guard(at, cancel)
         objects = []

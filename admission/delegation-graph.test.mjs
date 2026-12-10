@@ -51,10 +51,10 @@ test('fixture retirement removes incoming delegations and their cancellations', 
   const fixtureAgent = records.delegations[0].record.agent;
   const fixture = [records.delegations[0], records.revocations[0]];
   const ordinary = structuredClone(records.delegations[1]);
-  const key = createECDH('prime256v1');
+  const key = createECDH('secp384r1');
   ordinary.record.agent = principalFromSec1(key.generateKeys()).value;
-  const signer = Buffer.alloc(32);
-  signer[31] = 1;
+  const signer = Buffer.alloc(48);
+  signer[47] = 1;
   ordinary.record.sig = signWithKeyring(signer, agentDelegationBytes(ordinary.record), f.genesis).value;
   assert.notEqual(ordinary.record.agent, fixtureAgent);
   assert.deepEqual(retireDelegationRows([...fixture, ordinary], [fixtureAgent]), [ordinary]);
@@ -65,9 +65,9 @@ test('managed publication requires an exact signature and current forum contribu
   const {forum} = JSON.parse(execFileSync(process.execPath,
     [new URL('./owner-statement-fixture.mjs', import.meta.url).pathname]));
   const owner = f.genesis, agent = f.peerBinding.principal, at = f.now;
-  const ownerSecret = Buffer.alloc(32), agentSecret = Buffer.alloc(32);
-  ownerSecret[31] = 1;
-  agentSecret[31] = 2;
+  const ownerSecret = Buffer.alloc(48), agentSecret = Buffer.alloc(48);
+  ownerSecret[47] = 1;
+  agentSecret[47] = 2;
   const checked = result => { assert.ok(result.ok, result.reason); return result.value; };
   const enrolled = new Map(accounts);
   enrolled.set(agent, {...account, principal: agent, genesis: f.peerBinding});
@@ -109,10 +109,10 @@ test('protected forum journal uses current owner authority and retains cancellat
   const {forum, rows: statements} = JSON.parse(execFileSync(process.execPath,
     [new URL('./owner-statement-fixture.mjs', import.meta.url).pathname]));
   const {nextKey} = statements[0].record;
-  const successor = Buffer.alloc(32);
-  successor[31] = 2;
-  const genesis = Buffer.alloc(32);
-  genesis[31] = 1;
+  const successor = Buffer.alloc(48);
+  successor[47] = 2;
+  const genesis = Buffer.alloc(48);
+  genesis[47] = 1;
   const previous = signOwnerObjectRecord({object: forum, owner: f.genesis, issuedAt: f.now - 2},
     genesis, f.genesis);
   assert.ok(previous.ok);

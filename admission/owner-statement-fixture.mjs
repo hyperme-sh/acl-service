@@ -6,12 +6,12 @@ import {advanceOwnerChainFloor, OWNER_CHAIN_GENESIS_PREV_ID, ownerRotateBytes, o
 
 const fixture = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
-const scalar = value => { const bytes = Buffer.alloc(32); bytes[31] = value; return bytes; };
+const scalar = value => { const bytes = Buffer.alloc(48); bytes[47] = value; return bytes; };
 const previous = scalar(1), next = scalar(2);
-const ecdh = createECDH('prime256v1');
+const ecdh = createECDH('secp384r1');
 ecdh.setPrivateKey(next);
 const point = ecdh.getPublicKey();
-const nextKey = point.subarray(1, 33).toString('base64url') + '.' + point.subarray(33).toString('base64url');
+const nextKey = point.subarray(1, 49).toString('base64url') + '.' + point.subarray(49).toString('base64url');
 const principal = fixture.genesis;
 const body = {v: 1, kind: 'owner-rotate', principal, seq: 1, prevKey: principal, nextKey,
   prevId: OWNER_CHAIN_GENESIS_PREV_ID, issuedAt: fixture.now - 1};

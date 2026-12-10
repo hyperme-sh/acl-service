@@ -16,9 +16,9 @@ _UUID_FIELDS = ("bot_id", "task_id", "assignment_id", "session_id", "delivery_id
 _SIGNED_FIELDS = {
     "forum_id": r"[!-~]{1,256}",
     "delegation_id": r"[a-f0-9]{64}",
-    "principal": r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}",
+    "principal": r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}",
     "digest": r"[a-f0-9]{64}",
-    "signature": r"[A-Za-z0-9_-]{86}",
+    "signature": r"[A-Za-z0-9_-]{128}",
 }
 
 

@@ -4,6 +4,7 @@ import { createECDH } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { historyState } from "sociacl-ids";
 
 const contract = pathToFileURL(join(resolve(process.env.SOCIACL_SOURCE), "typescript/contract/account-key.ts"));
 const { importGenesis, sealAccountBackup, openAccountBackup } = await import(contract.href);
@@ -11,14 +12,16 @@ const identity = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.u
 const context = {
   jwks: identity.jwks, now: identity.now, links: new Map(), revocations: [],
   policy: identity.policy, pinnedIss: new Set(identity.pinnedIss), genesisEpubBindings: [identity.binding],
-  history: () => ({ ok: false, reason: "missing-history" }),
+  history: (principal, at, until) => principal === identity.genesis
+    ? { ok: true, value: historyState(principal, [], at, until) }
+    : { ok: false, reason: "missing-history" },
 };
-function scalar(value) {
-  const bytes = Buffer.alloc(32);
-  bytes.writeUInt32BE(value, 28);
+function scalar(value, width = 32) {
+  const bytes = Buffer.alloc(width);
+  bytes.writeUInt32BE(value, width - 4);
   return bytes;
 }
-const account = importGenesis("ab".repeat(32), identity.genesis, scalar(1).toString("base64url"),
+const account = importGenesis("ab".repeat(32), identity.genesis, scalar(1, 48).toString("base64url"),
   identity.binding.epub, scalar(9).toString("base64url"));
 const target = JSON.parse(readFileSync(new URL("./store-fixture.json", import.meta.url))).genesisWrap.row.wrapId;
 const recipient = scalar(23);

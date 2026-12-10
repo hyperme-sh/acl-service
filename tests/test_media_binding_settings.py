@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from acl_service.infrastructure import media_bindings as m
 
 TENANT = '01234567-89ab-cdef-0123-456789abcdef'
-READER = 'a'*43 + '.' + 'b'*43
+READER = 'a'*64 + '.' + 'b'*64
 
 
 def row(**changes):
@@ -126,7 +126,7 @@ class MediaBindingUnits(TestCase):
         client.assert_called_once_with('https://storage.example',TENANT,'key')
 
     def test_explicit_subject_reader_and_shared_tenant(self):
-        rows=m.parse_settings(encode([row(),row(subject='second',reader='c'*43+'.'+'d'*43)]))
+        rows=m.parse_settings(encode([row(),row(subject='second',reader='c'*64+'.'+'d'*64)]))
         self.assertEqual(rows[0].reader,READER)
         self.assertEqual(rows[0].history,rows[1].history)
         self.assertEqual(str(rows[0].tenant),TENANT)

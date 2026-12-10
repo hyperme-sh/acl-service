@@ -7,7 +7,7 @@ import pytest
 from acl_service.domain.history_store import AdmissionRejected
 from acl_service.infrastructure.contact_bindings import parse_settings, read_trust, load_contact_bindings
 
-OWNER='a'*43+'.'+'b'*43
+OWNER='a'*64+'.'+'b'*64
 
 
 def binding():return {'tenant':'12345678-1234-1234-1234-123456789abc','subject':'reader','principal':OWNER,'postgresFile':'/private/postgres.json','policyFile':'/private/policy.json'}

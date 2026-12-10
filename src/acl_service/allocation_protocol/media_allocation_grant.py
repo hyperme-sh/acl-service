@@ -51,6 +51,17 @@ def _integer(value: object) -> int:
     return value
 
 
+def owner_key_hex(owner: str) -> str:
+    if type(owner) is not str or len(owner) != 129 or owner.count(".") != 1:
+        raise AllocationRejected("Invalid allocation owner")
+    x, y = (_b64(part, 48) for part in owner.split("."))
+    try:
+        ec.EllipticCurvePublicNumbers(int.from_bytes(x), int.from_bytes(y), ec.SECP384R1()).public_key()
+    except ValueError as exc:
+        raise AllocationRejected("Invalid allocation owner") from exc
+    return (x + y).hex()
+
+
 @dataclass(frozen=True)
 class AllocationScope:
     """Expected values supplied by trusted configuration/current owner checks."""
@@ -68,14 +79,7 @@ class AllocationScope:
         for value in (self.policy_digest, self.ownership_digest):
             if type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise AllocationRejected("Invalid allocation digest")
-        if type(self.owner) is not str or len(self.owner) != 87 or self.owner.count(".") != 1:
-            raise AllocationRejected("Invalid allocation owner")
-        x, y = (_b64(part, 32) for part in self.owner.split("."))
-        try:
-            ec.EllipticCurvePublicNumbers(int.from_bytes(x), int.from_bytes(y), ec.SECP256R1()).public_key()
-        except ValueError as exc:
-            raise AllocationRejected("Invalid allocation owner") from exc
-        prefix = "media_p_" + (x + y).hex() + "_"
+        prefix = "media_p_" + owner_key_hex(self.owner) + "_"
         if type(self.object) is not str or not self.object.startswith(prefix) or not re.fullmatch(r"[0-9a-f]{32}", self.object[len(prefix):]):
             raise AllocationRejected("Allocation object does not belong to owner")
         return {"issuer": self.issuer, "tenant": self.tenant, "object": self.object, "owner": self.owner,

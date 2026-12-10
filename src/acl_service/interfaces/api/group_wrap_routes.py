@@ -122,7 +122,7 @@ def parse_body(data,action):
     if action in STATE_ACTIONS:expected.add('payload')
     if action in ('wrap-publish','item-wrap-publish'):expected|={'at','fence','metadata','payload'}
     if (type(body) is not dict or set(body)!=expected or body['predicate'] not in ('same-group','named-circle')
-            or type(body['set']) is not str or re.fullmatch(r'set_p_[0-9a-f]{128}_[0-9a-f]{32}',body['set']) is None):raise ValueError()
+            or type(body['set']) is not str or re.fullmatch(r'set_p_[0-9a-f]{192}_[0-9a-f]{32}',body['set']) is None):raise ValueError()
     if action in ITEM_ACTIONS and (type(body['object']) is not str
             or re.fullmatch(r'[\x21-\x7e]{1,512}',body['object']) is None):raise ValueError()
     if action in STATE_ACTIONS and type(body['payload']) is not dict:raise ValueError()

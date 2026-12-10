@@ -8,7 +8,7 @@ import pytest
 from acl_service.infrastructure.signed_store_bindings import load_signed_store_bindings,policy_reader
 from acl_service.domain.history_store import AdmissionRejected
 P='acl_service.infrastructure.signed_store_bindings.'
-T='12345678-1234-1234-1234-123456789abc';PRINCIPAL='a'*43+'.'+'b'*43
+T='12345678-1234-1234-1234-123456789abc';PRINCIPAL='a'*64+'.'+'b'*64
 
 def test_disabled_shared_source_and_conflicting_policy_cleanup():
     assert load_signed_store_bindings({}) is None

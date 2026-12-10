@@ -6,9 +6,8 @@ import re
 from collections.abc import Mapping
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from .media_allocation_grant import AllocationRejected, _b64, _integer, _unique, _uuid, canonical_message
+from .media_allocation_grant import AllocationRejected, _b64, _integer, _unique, _uuid, canonical_message, owner_key_hex
 
 DOMAIN = b'spanopticon-media-retirement-v1\x00'
 MAX_BYTES = 4096
@@ -28,12 +27,7 @@ class RetirementScope:
         for value in (self.issuer,self.tenant,self.source): _uuid(value)
         if type(self.command) is not str or not re.fullmatch('[0-9a-f]{64}',self.command):
             raise AllocationRejected('Invalid retirement command')
-        if type(self.owner) is not str or len(self.owner)!=87 or self.owner.count('.')!=1:
-            raise AllocationRejected('Invalid retirement owner')
-        x,y=(_b64(part,32) for part in self.owner.split('.'))
-        try: ec.EllipticCurvePublicNumbers(int.from_bytes(x),int.from_bytes(y),ec.SECP256R1()).public_key()
-        except ValueError as exc: raise AllocationRejected('Invalid retirement owner') from exc
-        prefix='media_p_'+(x+y).hex()+'_'
+        prefix = 'media_p_' + owner_key_hex(self.owner) + '_'
         if type(self.object) is not str or not self.object.startswith(prefix) or not re.fullmatch('[0-9a-f]{32}',self.object[len(prefix):]):
             raise AllocationRejected('Retirement object does not belong to owner')
         return {'issuer':self.issuer,'tenant':self.tenant,'source':self.source,'object':self.object,'owner':self.owner,'command':self.command}

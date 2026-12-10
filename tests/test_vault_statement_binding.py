@@ -13,7 +13,7 @@ from acl_service.infrastructure.vault_statement_binding import SCOPE, VaultState
 
 def test_vault_statement_snapshot_is_default_off_and_read_only():
     assert add_vault_statement_binding(None, {}) is None
-    owner = 'a' * 43 + '.' + 'b' * 43
+    owner = 'a' * 64 + '.' + 'b' * 64
     genesis = {'principal': owner, 'kind': 'genesis-epub', 'issuedAt': 1}
     db = Mock()
     db.execute.side_effect = lambda sql: (

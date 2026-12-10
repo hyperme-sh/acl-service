@@ -2,73 +2,73 @@
   "current": {
     "action": "put",
     "row": {
-      "principal": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+      "principal": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
       "rotationSeq": 0,
-      "signingPub": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+      "signingPub": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
       "epub": "6mjXtv7fC3GHiTjVHXH4cp4Ky4wsbfiz156KS5CUnuA.KidEyXLJ_OeHAUqWSo6gyE1xT-qk3oI_6FoiSk3QSPo",
       "bytesHex": "01111111111111111111111111111111111111111111111111000000000000000011111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
     },
-    "signature": "3e1410d5ae7f91c05c8e9a11505b41c674cebba6243676e5e9502de4a550e0f2476273ee73b03e9be160c5a093a66b4e24922c5b9167c7008745aaa242186977"
+    "signature": "2b9cd6745b50b98de649d90066dee8d84436c75808e957e757d12bdb448cc7729ba9715d3e5c84fc7a24b4835e95a9e5009aab764924fa01b01482393f7e13db558d936a70c5d4206982c1de8a1e093d070cacde26d35b1fe6084084d5cdeec6"
   },
   "pending": {
     "action": "put",
     "row": {
-      "principal": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+      "principal": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
       "rotationSeq": 1,
-      "signingPub": "fPJ7GI0DT36KUjgDBLUaw8CJaeJ38hs1pgtI_EdmmXg.B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E",
+      "signingPub": "CNmZBXuj0tlpJgBFxVuX8IkCWVmm9DTWUdIH0Z-5bp5P4Ohuvg5k-FuWqcdSld9h.joDx-lsbPO23v-jf_W26dLJ12HW8bMQ-kE5QXyVqtCVf_UPpTTniLWFQHnAKlA6A",
       "epub": "sBoXKnakYCyS0yQsuJfd4wJMdA3rshW0xrCq6Twikak.6FwQdDI32tVv7A4t-6cDeRwA93Acfha9_XxIU4_Hf-I",
       "bytesHex": "01111111111111111111111111111111111111111111111111010000000000000011111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
     },
-    "signature": "a5f8b3fced97da3dc27cc25b8c9c3c92a4d88f005c1760c5dcd0420278817d031001dc9a478faf0f60e82cccab250f3c817366e7872758d81258c3e5e0f66a00"
+    "signature": "97ec989a9880b4f7ee35f3c8b7eaaf0abf2b8f14e30abfd09443ea192b3ff2ca78f460ea7c27d0a5db6a99049fa3f60c240b1f17fc10fb320acb9cbaf459eefb3d5a9e810e17ccf8f89fdda29e342d6b5a82fa97975c2dcf4a89ca51513b9e93"
   },
   "commit": {
     "action": "commit",
-    "signature": "b8ee855edffa376a2959ffe3eba04e34cc610f04a1b513a61c65b66dee801406590c9b4675cd4f69342a3c39bbf6a435a0998086698562b85b3a6140326851a3"
+    "signature": "3b76e1c433743e94a6e57bc5cd750c72cd72e6ecec834a19432e2a3e61fea3baaa46ad1e1e66c4f53be74b131b5d50a20312a3c0695c8109ce6347d1e88f5a4bf9eedd5203be02fe1a53d33f774f9d285c3a09c98dbedf7a51e4160aa4d6781f"
   },
   "deleteCurrent": {
     "action": "delete",
     "rotationSeq": 0,
-    "signature": "449d229f78596a1fa2803e3f8d35cf9287794dff79745d6cb23ca5ac5d759e730a8bd26b6cb01f830af1ea0f6f7498a1a9592359a62c1e94785a7ec9ad6e9c98"
+    "signature": "cc2d3dfb5697dd0d0ca2716c39591c988d51613bce33818118996f5aaf19a5797237db86a011a09b0b92235172215f573904e4a67a796e43d904476099557ac4a2956d928312d4afb836b30b74518b6f41c57c9f7011ebda541ca62399815aed"
   },
   "deleteCommitted": {
     "action": "delete",
     "rotationSeq": 1,
-    "signature": "9fe93f342c8a1f570826c8c91ae18bbccf86e732f4d3925561ad2750ba65edd1392655777d0a25af27804cc534acec8ce1ad49302943dddc21374aa74eb7bc14"
+    "signature": "2dcb4ed6ba06aaa369347923e430e3dd2085d02bab23c1c11d6eafb6164ae2214d6ab3a0bee9b555ebf72fcd721d246101e6441c008edb6b80e9579a25fd329c4611882b688148308da0d551e17ff31d4bb0bd2482aec6c23d13ff92a76792d9"
   },
   "wrap": {
     "action": "put",
     "row": {
-      "principal": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
-      "wrapId": "wrap_p_6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5_01010101010101010101010101010101",
+      "principal": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
+      "wrapId": "wrap_p_aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f_01010101010101010101010101010101",
       "class": "delivery",
       "epub": "6mjXtv7fC3GHiTjVHXH4cp4Ky4wsbfiz156KS5CUnuA.KidEyXLJ_OeHAUqWSo6gyE1xT-qk3oI_6FoiSk3QSPo",
       "ciphertextHex": "112233",
-      "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
     },
-    "signature": "34c0d3cda873d5da44492a86c93e2d9eebe8bc550846763ac73f7e2e5a6febb512bcc3e239a20ca4751cc58bbe9e5c23f01018d2849d8cf611c23a8d8ccae420"
+    "signature": "8100e5beb2c9e497eb53c1910965e59bf88896c0a16447f9faa147ac38d938f9555e726319edace459fd059b86b41f36560e6ba2ec970104c5654b6678d386652974e1996cc3ebf807abf82efee3430835bea882ce56dee171decbafba6c3dd7"
   },
   "deleteWrap": {
     "action": "delete",
-    "wrapId": "wrap_p_6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5_01010101010101010101010101010101",
-    "signature": "f0d5f3db220f86e8cd4098cb5b19bb47a7b911a13bc5e7c36fc8d001d542437d19d4b3853323960e5e2ca9bb0790f94ee25ec3dd579fd093cb8217e8a5eaacc9"
+    "wrapId": "wrap_p_aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f_01010101010101010101010101010101",
+    "signature": "99c96f1c38aaecb0133be30b243fbee9f3468dda9da738d7bdda13292230a50297be8f622b8a42ab9afc8b83c1b5c0f00e627e02436aa40ccf7c770682775b7a5b7074e717360508b31ad2a5c8c973e2b8002cfad2a157aff7dca79d2d4c258f"
   },
   "genesisWrap": {
     "action": "put",
     "row": {
-      "principal": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
-      "wrapId": "wrap_p_6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5_01010101010101010101010101010101",
+      "principal": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
+      "wrapId": "wrap_p_aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f_01010101010101010101010101010101",
       "class": "genesis",
       "epub": "6mjXtv7fC3GHiTjVHXH4cp4Ky4wsbfiz156KS5CUnuA.KidEyXLJ_OeHAUqWSo6gyE1xT-qk3oI_6FoiSk3QSPo",
       "ciphertextHex": "112233",
-      "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
     },
-    "signature": "fa30fa7826e75dc19fa0e3d931bda40a6411e3e6ec781de4861674e195f1ce9239c3a69d4938d67ecec10005b4600f1d5edbee9d6a9c0654c4da1f29999f7163"
+    "signature": "03da70c9c347c020e1720b52d32fceef4add52c46ed15fdfd79c83b38c29a03595d20fc4d4d74ba031a97b8889b08b6158b906410d4f199d382507231120694a1344aaa76ba1813eaeccc602c2a82242fe5ce7aa3e995cff09ef46e7382f283b"
   },
   "deleteGenesis": {
     "action": "delete",
-    "wrapId": "wrap_p_6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5_01010101010101010101010101010101",
-    "signature": "9e7d6debf2ad04c0f814107b369da80bc71ce24fa6d2b972d2ceb623fa9a57392c80ff7e963c5b1d51d087a84e33819ee69790934fcadd023f7d275cc232ee7d"
+    "wrapId": "wrap_p_aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f_01010101010101010101010101010101",
+    "signature": "8c51b9f309698413ac5bccb62598ed79c77c42397b932361a62fde040c85493b6d06db6ebe6f37a025b5f779c1ada9f07765c9b4c061d99d414e401b7c8b6859c58e94ebdc1f8e7de177edfc9036737d4090a75755009c0c6c510aad07e9b914"
   },
-  "stalePredecessor": "5b34321e5f4cc86b430cf2812e469c621a0fa565293196c8a6dccb5a8c31d25b48f6991f6cb783fac829ed4c3552316d2fa4ecf1bcf3f0b114abb221f970c9e0",
-  "retiredKey": "a1d08eed2ef9f7eab922b6bcc44e0145500b2d5229a12e54f8fa8cda6e5642627e1255e5cf26366679d9ebabc3bdb7d9e5f8faf32ae92df0d91f443dced126e0"
+  "stalePredecessor": "f44c12f76a90d195d491251d177fa9fabbbd6b37a44bd6c370518c0ab8be70c46d308dde27fbb50a03e4fb339049e36a2baee4b88c09c0ea90a943cae6dd88262163c098a4da1a42d38878c070c53c919fb6c09ff9a935791e89d90c3878146a",
+  "retiredKey": "56664ce0620bee3b5d72e14f5a55b8c86b2a52ed2c3d15aa001b0a5a50063496a41084803c8e8b651fa6a57bffe00e9f44dde90fb42c0d3c2ff94cd55e0f537c75fd537711a23c91da2bb6de6308e0921975bfbbf2dbcfc2d505ab33566ef726"
 }

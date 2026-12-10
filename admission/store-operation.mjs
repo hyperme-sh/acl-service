@@ -1,7 +1,7 @@
 // Internal protocol. The adapter loads head, generation and rows from trusted storage.
 import {createHash, createPublicKey, verify} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {parseObjectId, parsePrincipalId} from 'sociacl-ids';
+import {parseEncryptionPublicKey, parseObjectId, parsePrincipalId} from 'sociacl-ids';
 
 // Same serialized keyring and envelope bounds as SociACL contract/keyring-limits.ts.
 const keyringMax = 512 * 1024;
@@ -47,15 +47,15 @@ function apply({principal, kind, head, generation, rows, operation}) {
   requireValue(Number.isSafeInteger(generation) && generation >= 0 && generation < Number.MAX_SAFE_INTEGER);
   const {action, signature} = operation;
   function authorize(target, hash, predecessor, cls) {
-    requireValue(hex(signature, 64) && signature.length === 128);
-    // SociACL's store signature is canonical low-S P-256, compact r||s.
-    const halfOrder = 0x7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8n;
-    requireValue(BigInt('0x' + signature.slice(64)) <= halfOrder);
+    requireValue(hex(signature, 96) && signature.length === 192);
+    // SociACL's store signature is canonical low-S P-384, compact r||s.
+    const halfOrder = (0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n / 2n);
+    requireValue(BigInt('0x' + signature.slice(96)) <= halfOrder);
     const [x, y] = head.currentKey.split('.');
-    const key = createPublicKey({key: {kty: 'EC', crv: 'P-256', x, y}, format: 'jwk'});
+    const key = createPublicKey({key: {kty: 'EC', crv: 'P-384', x, y}, format: 'jwk'});
     const signed = message(['sociacl-store-write-v1', principal, action, String(target), hash,
       String(head.sequence), predecessor, cls, String(generation)]);
-    requireValue(verify('sha256', signed, {key, dsaEncoding: 'ieee-p1363'}, Buffer.from(signature, 'hex')));
+    requireValue(verify('sha384', signed, {key, dsaEncoding: 'ieee-p1363'}, Buffer.from(signature, 'hex')));
   }
 
   if (kind === 'wraps') {
@@ -64,8 +64,8 @@ function apply({principal, kind, head, generation, rows, operation}) {
       const row = operation.row;
       fields(row, ['principal','wrapId','epub','class','ciphertextHex','signature']);
       requireValue(row.principal === principal && parseObjectId(row.wrapId).ok &&
-        parsePrincipalId(row.epub).ok && ['genesis','delivery'].includes(row.class) &&
-        hex(row.ciphertextHex, deliveryMax) && hex(row.signature, 64) && row.signature.length === 128);
+        parseEncryptionPublicKey(row.epub).ok && ['genesis','delivery'].includes(row.class) &&
+        hex(row.ciphertextHex, deliveryMax) && hex(row.signature, 96) && row.signature.length === 192);
       const old = rows[row.wrapId];
       requireValue(old ? old.class === row.class : Object.keys(rows).length < 64);
       authorize(row.wrapId, wrapHash(row), old ? wrapHash(old) : 'none', row.class);
@@ -84,7 +84,7 @@ function apply({principal, kind, head, generation, rows, operation}) {
       const row = operation.row;
       fields(row, ['principal','rotationSeq','signingPub','epub','bytesHex']);
       requireValue(row.principal === principal && parsePrincipalId(row.signingPub).ok &&
-        parsePrincipalId(row.epub).ok && hex(row.bytesHex, recoveryMax));
+        parseEncryptionPublicKey(row.epub).ok && hex(row.bytesHex, recoveryMax));
       const bytes = Buffer.from(row.bytesHex, 'hex');
       // Passphrase and recovery-code copies share the bounded opaque header.
       requireValue(bytes.length >= recoveryHeaderBytes && (bytes[0] === 1 || bytes[0] === 2) &&
