@@ -17,6 +17,7 @@
 !admission/group-authority.mjs
 !admission/store-operation.mjs
 !admission/sociacl-native.version
+!admission/sociacl-native.sha256
 !admission/network-history.rs
 !admission/test_epoch_native.py
 !admission/epoch-fixture.json

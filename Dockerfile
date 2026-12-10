@@ -1,12 +1,15 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.100.1-bookworm AS epoch-verifier
 WORKDIR /source
-COPY admission/sociacl-native.version /tmp/sociacl-native.version
+COPY admission/sociacl-native.version admission/sociacl-native.sha256 /tmp/
 RUN version=$(cat /tmp/sociacl-native.version) \
     && echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
-    && git init . \
-    && git fetch --depth=1 https://github.com/FyberLabs/SociACL.git "refs/tags/sociacl-v$version" \
-    && git checkout --detach FETCH_HEAD \
+    && git init /tmp/sociacl-source \
+    && git -C /tmp/sociacl-source fetch --depth=1 https://github.com/FyberLabs/SociACL.git "refs/tags/sociacl-v$version" \
+    && git -C /tmp/sociacl-source archive --format=tar FETCH_HEAD > /tmp/sociacl-native.tar \
+    && sha256sum --check /tmp/sociacl-native.sha256 \
+    && tar -xf /tmp/sociacl-native.tar \
+    && rm -rf /tmp/sociacl-source /tmp/sociacl-native.tar \
     && cargo build --release -p sociacl-c --locked
 COPY admission/network-history.rs /source/crates/sociacl-ids/src/bin/acl-network-history.rs
 RUN cargo build --locked --release -p sociacl-ids --bin acl-network-history
