@@ -141,7 +141,7 @@ class AllocatedWrapStoreTests(IsolatedAsyncioTestCase):
     async def test_object_bound_routes_and_exact_digest_retry(self):
         import base64
         from acl_service.infrastructure.allocated_wrap_store import AllocatedWrapStore
-        media='media_p_'+'ab'*64+'_'+'c'*32
+        media='media_p_'+'ab'*96+'_'+'c'*32
         client=Mock(aclose=AsyncMock())
         root=AllocatedWrapStore('https://storage.example',TENANT,'secret',client=client)
         for bad in (None,'media_other',media+'/escape',media.upper()):
