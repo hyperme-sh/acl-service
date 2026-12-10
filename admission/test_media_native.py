@@ -388,10 +388,10 @@ class NativeMediaContracts(TestCase):
         claims=view['claims']
         message=b'SOCIACL_PRIVATE_MEDIA_DELETE_V1\n'+json.dumps([claims[k] for k in
             ('tenant','object','owner','objectVersion','fence','issuedAt','expiresAt')],separators=(',',':')).encode()
-        signature=ec.derive_private_key(1,ec.SECP256R1()).sign(message,ec.ECDSA(hashes.SHA256()))
+        signature=ec.derive_private_key(1,ec.SECP384R1()).sign(message,ec.ECDSA(hashes.SHA384()))
         r,s=utils.decode_dss_signature(signature)
-        order=0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
-        signature=(r.to_bytes(32,'big')+min(s,order-s).to_bytes(32,'big')).hex()
+        order=0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973
+        signature=(r.to_bytes(48,'big')+min(s,order-s).to_bytes(48,'big')).hex()
         proof={'deletionBytes':message.hex(),'signature':signature}
         with self.assertRaises(AdmissionRejected):
             self.source.delete(self.tenant,self.owner,self.object,self.now,{**proof,'signature':'0'*128})

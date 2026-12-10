@@ -1,11 +1,11 @@
 import {readFileSync} from 'node:fs';
-import {p256} from '@noble/curves/nist.js';
+import {p384} from '@noble/curves/nist.js';
 import {agentDelegationBytes, agentRevocationBytes, parseAgentDelegation, signWithKeyring} from 'sociacl-ids';
 const f = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
-const key = new Uint8Array(32); key[31] = 1;
-const agentKey = new Uint8Array(32); agentKey[31] = 2;
-const point = p256.getPublicKey(agentKey, false);
-const agent = Buffer.from(point.slice(1,33)).toString('base64url') + '.' + Buffer.from(point.slice(33)).toString('base64url');
+const key = new Uint8Array(48); key[47] = 1;
+const agentKey = new Uint8Array(48); agentKey[47] = 2;
+const point = p384.getPublicKey(agentKey, false);
+const agent = Buffer.from(point.slice(1,49)).toString('base64url') + '.' + Buffer.from(point.slice(49)).toString('base64url');
 const sign = bytes => { const result = signWithKeyring(key, bytes, f.genesis); if (!result.ok) throw Error(result.reason); return result.value; };
 const audience = 'https://s3r.ch';
 const delegations = Array.from({length:65}, (_, i) => {

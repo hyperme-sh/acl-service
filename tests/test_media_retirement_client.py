@@ -10,8 +10,8 @@ from acl_service.infrastructure.media_allocation_client import AllocationClient,
 
 
 def scope():
-    point=ec.derive_private_key(1,ec.SECP256R1()).public_key().public_numbers()
-    x,y=point.x.to_bytes(32),point.y.to_bytes(32)
+    point=ec.derive_private_key(1,ec.SECP384R1()).public_key().public_numbers()
+    x,y=point.x.to_bytes(48),point.y.to_bytes(48)
     owner='.'.join(base64.urlsafe_b64encode(v).rstrip(b'=').decode() for v in (x,y))
     return RetirementScope(str(UUID(int=2)),str(UUID(int=1)),str(UUID(int=3)),
         'media_p_'+(x+y).hex()+'_'+'a'*32,owner,'b'*64)

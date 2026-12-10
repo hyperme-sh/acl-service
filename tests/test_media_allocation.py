@@ -16,8 +16,8 @@ from acl_service.domain.history_store import AdmissionRejected,HistoryConflict
 
 @pytest.fixture
 def binding():
-    point=ec.derive_private_key(1,ec.SECP256R1()).public_key().public_numbers()
-    x,y=point.x.to_bytes(32),point.y.to_bytes(32)
+    point=ec.derive_private_key(1,ec.SECP384R1()).public_key().public_numbers()
+    x,y=point.x.to_bytes(48),point.y.to_bytes(48)
     owner='.'.join(base64.urlsafe_b64encode(v).rstrip(b'=').decode() for v in (x,y))
     record={'object':'media_p_'+(x+y).hex()+'_'+'a'*32,'owner':owner,'issuedAt':100,'sig':'fixture'}
     tenant,issuer,source=map(lambda n:str(UUID(int=n)),(1,2,3))

@@ -234,10 +234,10 @@ async def test_last_generation_contention_and_ledger_rollback(tmp_path, migrated
 
     def put(generation, predecessor):
         message = encode("sociacl-store-write-v1", principal, "put", target, digest, 0, predecessor, category, generation)
-        key = ec.derive_private_key(1, ec.SECP256R1())  # Public admission fixture.
-        r, s = utils.decode_dss_signature(key.sign(message, ec.ECDSA(hashes.SHA256())))
-        order = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
-        return dict(action="put", row=row, signature=f"{r:064x}{min(s, order-s):064x}")
+        key = ec.derive_private_key(1, ec.SECP384R1())  # Public admission fixture.
+        r, s = utils.decode_dss_signature(key.sign(message, ec.ECDSA(hashes.SHA384())))
+        order = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973
+        return dict(action="put", row=row, signature=f"{r:096x}{min(s, order-s):096x}")
 
     tenant = uuid4()
     monkeypatch.setattr(api_config.settings, "database_url", migrated_sync_url.replace("+psycopg", ""))

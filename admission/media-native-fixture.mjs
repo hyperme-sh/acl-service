@@ -1,18 +1,18 @@
 // CI-only signatures for the concrete source; production never executes this.
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {p256} from '@noble/curves/nist.js';
+import {p384} from '@noble/curves/nist.js';
 import {lengthPrefixed,formatPrincipalKey,objectRecordBytes,signWithKeyring} from 'sociacl-ids';
 import {objectSetBytes,objectSetSoul,membershipAssentBytes,membershipSoul} from 'sociacl/group';
 const f=JSON.parse(readFileSync(new URL('./fixture.json',import.meta.url)));
-const key=new Uint8Array(32);key[31]=1;
-const point=p256.getPublicKey(key,false);
-const ownerPub=Buffer.from(point.slice(1,33)).toString('base64url')+'.'+Buffer.from(point.slice(33)).toString('base64url');
+const key=new Uint8Array(48);key[47]=1;
+const point=p384.getPublicKey(key,false);
+const ownerPub=Buffer.from(point.slice(1,49)).toString('base64url')+'.'+Buffer.from(point.slice(49)).toString('base64url');
 if(ownerPub!==f.genesis)throw Error('fixture owner mismatch');
 const object=`media_${formatPrincipalKey(f.genesis)}_${'ab'.repeat(16)}`;
 const canonical=fields=>{const r=lengthPrefixed(fields);if(!r.ok)throw Error(r.reason);return r.value;};
 const hash=fields=>createHash('sha256').update(canonical(fields)).digest('hex');
-const sign=bytes=>Buffer.from(p256.sign(bytes,key,{prehash:true,lowS:true,format:'compact'})).toString('hex');
+const sign=bytes=>Buffer.from(p384.sign(bytes,key,{prehash:true,lowS:true,format:'compact'})).toString('hex');
 const until=(f.now+14400)*1000;
 function grant(stated,grantRevision){
   const claims={object,owner:f.genesis,accessor:f.genesis,from:0,until,stated,epoch:1,grantRevision,itemCiphertextDigest:'a'.repeat(64)};
