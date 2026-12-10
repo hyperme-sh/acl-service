@@ -728,10 +728,10 @@ class MediaSourceContracts(TestCase):
     def permit(self): return self.source.authorize(TENANT,'reader',OBJECT)
 
     def catalog_fixture(self):
-        owner='axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU'
-        prefix='media_p_6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5_'
+        owner='qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f'
+        prefix='media_p_aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f_'
         self.ids['owner']=owner
-        self.ids['bindings'][owner]={'pub':owner,'epub':owner,'head':0}
+        self.ids['bindings'][owner]={'pub':owner,'epub':'6mjXtv7fC3GHiTjVHXH4cp4Ky4wsbfiz156KS5CUnuA.KidEyXLJ_OeHAUqWSo6gyE1xT-qk3oI_6FoiSk3QSPo','head':0}
         objects=[prefix+format(i,'032x') for i in range(6)]
         for object in objects:
             self.source.provision(object,{},10000,exclusive_grant=lambda *args:True)
@@ -784,7 +784,7 @@ class MediaSourceContracts(TestCase):
 
     def test_owner_catalog_has_fixed_pages_without_unrelated_ids_or_positions(self):
         owner,objects=self.catalog_fixture()
-        foreign='media_p_'+'0'*128+'_'+'0'*32
+        foreign='media_p_'+'0'*192+'_'+'0'*32
         self.source.provision(foreign,{},10000,exclusive_grant=lambda *args:True)
         first=self.source._owner_catalog(TENANT,owner,0,lambda:None)
         self.assertEqual(first,{'at':100,'objects':objects[:4],'nextPage':1})
