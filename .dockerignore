@@ -16,7 +16,7 @@
 !admission/verify.mjs
 !admission/group-authority.mjs
 !admission/store-operation.mjs
-!admission/sociacl-native.rev
+!admission/sociacl-native.version
 !admission/network-history.rs
 !admission/test_epoch_native.py
 !admission/epoch-fixture.json
@@ -69,5 +69,5 @@
 !admission/rotation_witness_source.py
 
 !admission/vendor/
-!admission/vendor/sociacl-ids-0.11.7.tgz
-!admission/vendor/sociacl-0.1.0.tgz
+!admission/vendor/sociacl-ids-0.12.0.tgz
+!admission/vendor/sociacl-0.2.0.tgz

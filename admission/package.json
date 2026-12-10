@@ -8,7 +8,7 @@
   "dependencies": {
     "@noble/curves": "2.0.1",
     "@noble/hashes": "2.0.1",
-    "sociacl-ids": "file:vendor/sociacl-ids-0.11.7.tgz",
-    "sociacl": "file:vendor/sociacl-0.1.0.tgz"
+    "sociacl-ids": "file:vendor/sociacl-ids-0.12.0.tgz",
+    "sociacl": "file:vendor/sociacl-0.2.0.tgz"
   }
 }

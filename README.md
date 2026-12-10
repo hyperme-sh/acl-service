@@ -253,7 +253,7 @@ Concrete protected-source construction, owner enrollment and deployment wiring
 remain under #81. This transport does not provision any of them.
 
 The image carries the shared SociACL Rust epoch-status verifier, built from the
-exact source revision in `admission/sociacl-native.rev`. The packaged
+release version in `admission/sociacl-native.version`. The packaged
 `EpochStatusVerifier` loads only `/opt/acl-admission/libsociacl.so` and checks
 bounded raw proof/context documents through its C interface. The native parser
 rejects duplicate fields, positional arrays and malformed values. Its clock and
