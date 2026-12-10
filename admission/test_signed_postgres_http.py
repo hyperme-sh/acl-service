@@ -157,7 +157,7 @@ def test_postgres_forum_commit_and_checkpoint(migrated_sync_url):
                                       ('forum',)).fetchone())
         update = {name: str(uuid4()) for name in ('botId', 'assignmentId', 'sessionId', 'taskId', 'deliveryId')}
         update.update(tenant=spec['tenant'], forumId='fixture-forum', principal='owner', sequence=1,
-                      statementId='fixture-update', signature='SEA.fixture', status='completed', attestation='a' * 86)
+                      statementId='fixture-update', signature='SEA.fixture', status='completed', attestation='a' * 128)
         rows = [{'kind': 'object', 'record': {'object': 'fixture-update', 'owner': 'owner'}}]
         initial = source.read('forum', 100)['fence']
 
