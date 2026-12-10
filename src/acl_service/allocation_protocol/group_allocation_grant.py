@@ -9,7 +9,7 @@ from typing import Mapping
 from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric import ec
+from .media_allocation_grant import owner_key_hex
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 DOMAIN = b"spanopticon-group-allocation-v1\x00"
@@ -73,16 +73,13 @@ class GroupAllocationScope:
         for value in (self.policy_digest, self.creation_digest):
             if type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise AllocationRejected("Invalid allocation digest")
-        if type(self.owner) is not str or len(self.owner) != 87 or self.owner.count(".") != 1:
-            raise AllocationRejected("Invalid allocation owner")
-        x, y = (_b64(part, 32) for part in self.owner.split("."))
         try:
-            ec.EllipticCurvePublicNumbers(int.from_bytes(x), int.from_bytes(y), ec.SECP256R1()).public_key()
+            owner_hex = owner_key_hex(self.owner)
         except ValueError as exc:
             raise AllocationRejected("Invalid allocation owner") from exc
         if self.predicate not in ("same-group", "named-circle"):
             raise AllocationRejected("Invalid group predicate")
-        prefix = "set_p_" + (x + y).hex() + "_"
+        prefix = "set_p_" + owner_hex + "_"
         if type(self.set_id) is not str or not self.set_id.startswith(prefix) or not re.fullmatch(r"[0-9a-f]{32}", self.set_id[len(prefix):]):
             raise AllocationRejected("Allocation object does not belong to owner")
         return {"issuer": self.issuer, "tenant": self.tenant, "set": self.set_id, "owner": self.owner,

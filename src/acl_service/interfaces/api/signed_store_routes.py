@@ -61,7 +61,7 @@ def _binding(request, tenant, user):
     "requestBody": {"required": True, "content": {"application/json": {"schema": {
         "type": "object", "required": ["action", "signature"],
         "properties": {"action": {"enum": ["put", "commit", "delete"]},
-                       "signature": {"type": "string", "pattern": "^[0-9a-f]{128}$"}},
+                       "signature": {"type": "string", "pattern": "^[0-9a-f]{192}$"}},
     }}}},
 })
 async def apply_signed_operation(

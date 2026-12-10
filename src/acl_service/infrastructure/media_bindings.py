@@ -52,7 +52,7 @@ def parse_settings(raw):
             raise ValueError('invalid tenant')
         subject, reader = row['subject'], row['reader']
         if (type(subject) is not str or re.fullmatch(r'[\x21-\x7e]{1,256}', subject) is None
-                or type(reader) is not str or re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}', reader) is None):
+                or type(reader) is not str or re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}', reader) is None):
             raise ValueError('invalid subject or reader')
         origin = row['storageOrigin']
         if type(origin) is not str:

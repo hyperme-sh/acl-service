@@ -69,7 +69,7 @@ def add_vault_statement_binding(bindings, env):
         tenant = UUID(value['tenant'])
         if (not tenant.int or str(tenant) != value['tenant']
                 or not re.fullmatch(r'[\x21-\x7e]{1,256}', value['subject'])
-                or not re.fullmatch(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}', value['owner'])):
+                or not re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}', value['owner'])):
             raise ValueError()
         settings = read_postgres_settings(_path(value['postgresFile']), tenant)
         if (settings.history_schema, settings.checkpoint_schema, settings.active_media_index) != (

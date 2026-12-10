@@ -96,7 +96,7 @@ class PostgresHistoryStore(RelationalHistoryStore):
         if contacts_principal is not None and (
                 not allow_exact_retry or contacts_principal == principal
                 or not isinstance(contacts_principal, str)
-                or not re.fullmatch(r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}", contacts_principal)):
+                or not re.fullmatch(r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}", contacts_principal)):
             raise ValueError('exact Contacts retry principal required')
         with self._transaction(write=True,before_commit=before_commit) as db:
             before_commit()

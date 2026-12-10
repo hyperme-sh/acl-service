@@ -180,7 +180,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                     if (type(body) is not dict or set(body) != {"evaluatedAt", "key"}
                             or type(body["evaluatedAt"]) is not int or not 0 <= body["evaluatedAt"] <= 2**53 - 1
                             or type(body["key"]) is not str or
-                            re.fullmatch(r"[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}", body["key"]) is None):
+                            re.fullmatch(r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}", body["key"]) is None):
                         raise ValueError()
                 elif publication:
                     body = parse_publication(body)

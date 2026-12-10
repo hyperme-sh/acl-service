@@ -17,10 +17,10 @@ class GroupWrapStore(PrivateWrapStore):
     def for_group(self,group_object):
         if type(group_object) is not str:
             raise ValueError('invalid allocated group')
-        match=re.fullmatch(r'set_p_([0-9a-f]{128})_[0-9a-f]{32}',group_object)
+        match=re.fullmatch(r'set_p_([0-9a-f]{192})_[0-9a-f]{32}',group_object)
         if match is None:raise ValueError('invalid allocated group')
         point=bytes.fromhex(match[1])
-        owner='.'.join(base64.urlsafe_b64encode(part).rstrip(b'=').decode() for part in (point[:32],point[32:]))
+        owner='.'.join(base64.urlsafe_b64encode(part).rstrip(b'=').decode() for part in (point[:48],point[48:]))
         bound=copy.copy(self)
         bound._bound_object=group_object
         bound._base=self._payload_base+group_object+'/'

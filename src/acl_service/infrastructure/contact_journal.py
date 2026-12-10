@@ -16,7 +16,7 @@ from acl_service.infrastructure.postgres_history_store import PostgresHistorySto
 MAX_REVISION = 9007199254740991
 MAX_OWNERS = 4096
 LIMITS = {'descriptor': (1, 8192), 'vault': (28, 1024 * 1024)}
-PRINCIPAL = re.compile(r'[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}')
+PRINCIPAL = re.compile(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}')
 
 
 def _scope(principal, kind):
