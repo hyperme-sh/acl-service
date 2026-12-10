@@ -185,7 +185,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                 elif publication:
                     body = parse_publication(body)
                 elif signup_actor:
-                    if type(body) is not dict or set(body) != {"principal"} or type(body["principal"]) is not str or len(body["principal"]) != 87:
+                    if type(body) is not dict or set(body) != {"principal"} or type(body["principal"]) is not str or len(body["principal"]) != 129:
                         raise ValueError()
                 elif not test_fixture:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}

@@ -56,7 +56,7 @@ def forum_update(value):
             raise AdmissionRejected("invalid signed forum update")
     if not value["signature"].startswith("SEA") or type(value["sequence"]) is not int or not 0 < value["sequence"] <= 2**53 - 1:
         raise AdmissionRejected("invalid forum update sequence or signature")
-    if not isinstance(value["attestation"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{86}", value["attestation"]):
+    if not isinstance(value["attestation"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{128}", value["attestation"]):
         raise AdmissionRejected("forum update attestation required")
     if value["status"] not in ("completed", "failed"):
         raise AdmissionRejected("terminal forum status required")
@@ -364,7 +364,7 @@ class StatementSource:
             ("wallet", r"0x[0-9a-f]{40}"),
             ("principal", r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}"),
             ("nonce", r"[0-9a-f]{64}"),
-            ("signature", r"[A-Za-z0-9_-]{86}"),
+            ("signature", r"[A-Za-z0-9_-]{128}"),
         ):
             if not isinstance(body[field], str) or re.fullmatch(pattern, body[field]) is None:
                 raise AdmissionRejected("invalid signup field")

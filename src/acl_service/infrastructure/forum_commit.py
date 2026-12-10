@@ -18,7 +18,7 @@ _SIGNED_FIELDS = {
     "delegation_id": r"[a-f0-9]{64}",
     "principal": r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}",
     "digest": r"[a-f0-9]{64}",
-    "signature": r"[A-Za-z0-9_-]{86}",
+    "signature": r"[A-Za-z0-9_-]{128}",
 }
 
 

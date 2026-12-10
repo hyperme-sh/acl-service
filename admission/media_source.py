@@ -1279,7 +1279,7 @@ class MediaSource:
             raise AdmissionRejected('invalid media catalog request')
         if re.fullmatch(r'[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}',writer) is None:
             raise AdmissionRejected('invalid media catalog owner')
-        coordinates = [base64.b64decode(part+'=',altchars=b'-_',validate=True) for part in writer.split('.')]
+        coordinates = [base64.b64decode(part,altchars=b'-_',validate=True) for part in writer.split('.')]
         if any(base64.urlsafe_b64encode(raw).decode().rstrip('=') != part for raw,part in zip(coordinates,writer.split('.'))):
             raise AdmissionRejected('invalid media catalog owner')
         prefix = 'media_p_' + b''.join(coordinates).hex() + '_'
