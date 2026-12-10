@@ -9,7 +9,7 @@ from acl_service.infrastructure.contact_journal import (
     ContactDocument, ContactJournal, MAX_OWNERS, MAX_REVISION, contact_digest,
 )
 
-OWNER = 'a' * 43 + '.' + 'b' * 43
+OWNER = 'a' * 64 + '.' + 'b' * 64
 ROW = ContactDocument(1, b'n' * 32, b'c' * 28)
 
 

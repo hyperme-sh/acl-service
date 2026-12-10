@@ -22,7 +22,7 @@ def configuration(tmp_path,monkeypatch):
     issuer=Ed25519PrivateKey.from_private_bytes(b'\x08'*32)
     (tmp_path/'source').write_text(b64(source.private_bytes_raw()))
     (tmp_path/'policy').write_text(json.dumps({'jwks':{},'policy':{},'pinnedIss':[]}))
-    row={'tenant':tenant,'subject':'subject','reader':'a'*43+'.'+'b'*43,
+    row={'tenant':tenant,'subject':'subject','reader':'a'*64+'.'+'b'*64,
          'historyFile':paths['history'],'freshnessFile':paths['freshness'],'storageOrigin':'https://storage.example',
          'storageKeyFile':paths['storage'],'issuer':str(UUID(int=2)),'source':str(UUID(int=3)),
          'policyFile':paths['policy'],'policyUntil':2000,'keyId':'source','sourceKeyFile':paths['source'],

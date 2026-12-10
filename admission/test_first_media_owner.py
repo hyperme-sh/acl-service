@@ -71,8 +71,8 @@ class FirstOwnerTests(TestCase):
 class FixtureOwnerTests(TestCase):
     def setUp(self):
         from media_fixture_owner import SOURCE, TENANT, TestMediaOwnerGrant
-        self.principal = 'A' * 43 + '.' + 'B' * 43
-        self.operator = 'C' * 43 + '.' + 'D' * 43
+        self.principal = 'A' * 64 + '.' + 'B' * 64
+        self.operator = 'C' * 64 + '.' + 'D' * 64
         self.grant = TestMediaOwnerGrant(self.principal, '0x' + 'e' * 40, 'a' * 64, 140)
         self.store = Mock(tenant=TENANT, source=SOURCE)
         self.resolve = Mock(return_value=(self.grant, self.operator))

@@ -118,7 +118,7 @@ async def test_publication_routes_bind_subject_and_exact_records_and_results():
     body={**BODY,'attest':'signed-token'}
     digest=hashlib.sha256(json.dumps(body,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     source.publish_wallet_rotation.return_value={'recordHash':digest}
-    point='a'*43+'.'+'b'*43
+    point='a'*64+'.'+'b'*64
     good={'recordHash':digest,'present':True,'head':{'sequence':1,'currentKey':point,'currentEpub':EPUB}}
     source.wallet_rotation_state.return_value=good
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://unit') as client:
@@ -155,7 +155,7 @@ async def test_supported_retained_link_capacity_for_all_rotation_routes():
     request={**BODY,'retainedLinks':[f'{i:064x}' for i in range(1024)]}
     record={**request,'attest':'a'*(128*1024)}
     digest=hashlib.sha256(json.dumps(record,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    point='a'*43+'.'+'b'*43
+    point='a'*64+'.'+'b'*64
     source.publish_wallet_rotation.return_value={'recordHash':digest}
     source.wallet_rotation_state.return_value={'recordHash':digest,'present':True,
         'head':{'sequence':1,'currentKey':point,'currentEpub':EPUB}}

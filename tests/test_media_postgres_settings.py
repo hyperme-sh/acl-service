@@ -24,7 +24,7 @@ def config(tmp_path):
         path.write_text(json.dumps({**value,**changes}));path.chmod(0o600)
         return path
     key=tmp_path/'storage';key.write_text('private');key.chmod(0o600)
-    row={'tenant':TENANT,'subject':'fixed-subject','reader':'a'*43+'.'+'b'*43,
+    row={'tenant':TENANT,'subject':'fixed-subject','reader':'a'*64+'.'+'b'*64,
          'postgresFile':str(write()),'storageOrigin':'https://storage.example','storageKeyFile':str(key)}
     def binding():
         return bindings._prepared(bindings.parse_settings(json.dumps({'version':2,'bindings':[row]}).encode())[0])

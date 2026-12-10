@@ -10,10 +10,10 @@ from acl_service.infrastructure import forum_commit
 
 
 def publication():
-    return dict(version=1, forum_id="forum-owner", principal="a" * 43 + "." + "b" * 43,
+    return dict(version=1, forum_id="forum-owner", principal="a" * 64 + "." + "b" * 64,
                 bot_id=str(uuid4()), assignment_id=str(uuid4()), session_id=str(uuid4()),
                 task_id=str(uuid4()), delivery_id=str(uuid4()), delegation_id="a" * 64,
-                artifact_kind="preview", digest="b" * 64, signature="c" * 86)
+                artifact_kind="preview", digest="b" * 64, signature="c" * 128)
 
 
 @pytest.mark.asyncio
