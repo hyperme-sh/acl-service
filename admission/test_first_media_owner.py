@@ -79,10 +79,10 @@ class FixtureOwnerTests(TestCase):
         self.genesis = b'{"kind":"genesis"}'
         self.store.enroll_media_fixture.side_effect = lambda *a, **kw: kw['before_commit']() is None
 
-    def admit(self, grant=None):
+    def admit(self, grant=None, contacts_principal=None):
         from media_fixture_owner import admit_test_media_owner
         return admit_test_media_owner(self.store, grant or self.grant, self.genesis, 'native-signature',
-                                      resolve=self.resolve, trust_at=Mock(), clock=lambda: 100)
+                                      resolve=self.resolve, trust_at=Mock(), contacts_principal=contacts_principal, clock=lambda: 100)
 
     def test_exact_fixture_grant_is_checked_through_commit(self):
         with patch('media_fixture_owner.HistoryAdmission._verify', return_value=b'accepted') as verify:
@@ -125,6 +125,18 @@ class FixtureOwnerTests(TestCase):
         self.assertEqual(verify.call_args.kwargs['grant']['authority'], self.grant.authority + ':initial')
         self.assertEqual(self.resolve.call_count, 3)
         self.store.enroll_media_fixture.assert_not_called()
+
+    def test_initial_fixture_uses_the_configured_p384_contacts_principal(self):
+        grant = replace(self.grant, initial=True)
+        self.resolve.return_value = (grant, None)
+        self.store.enroll_first_media_owner.return_value = False
+        with patch('media_fixture_owner.HistoryAdmission._verify', return_value=b'accepted'):
+            self.assertFalse(self.admit(grant, contacts_principal=self.operator))
+            with self.assertRaises(AdmissionRejected):
+                self.admit(grant, contacts_principal='A' * 43 + '.' + 'B' * 43)
+        self.assertEqual(self.store.enroll_first_media_owner.call_count, 1)
+        self.assertEqual(self.store.enroll_first_media_owner.call_args.kwargs['contacts_principal'], self.operator)
+
 
     def test_initial_fixture_refuses_operator_or_changed_mode(self):
         grant = replace(self.grant, initial=True)
