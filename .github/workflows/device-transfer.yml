@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: FyberLabs/SociACL
-          ref: dce9d0f386fdb6477b2742116bf400adb0cbbe3c
+          ref: d1fd8880e66ff7e5298bf6d6a98b547347387e55
           path: sociacl-transfer-source
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

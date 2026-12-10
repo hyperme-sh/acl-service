@@ -153,7 +153,7 @@ class AllocatedWrapStoreTests(IsolatedAsyncioTestCase):
             self.assertEqual(await bound.create_or_reconcile(REV,PAYLOAD),REV)
             args,kwargs=client.stream.call_args
             self.assertEqual(args,('PUT','https://storage.example/api/v1/storage/media/payloads/'+media+'/wrap/'+REV))
-            owner=base64.urlsafe_b64encode(bytes.fromhex('ab'*32)).rstrip(b'=').decode()
+            owner=base64.urlsafe_b64encode(bytes.fromhex('ab'*48)).rstrip(b'=').decode()
             self.assertEqual(kwargs['headers']['X-Media-Owner'],owner+'.'+owner)
             self.assertEqual(kwargs['headers']['X-Tenant-ID'],TENANT)
         client.stream.return_value=Response()
