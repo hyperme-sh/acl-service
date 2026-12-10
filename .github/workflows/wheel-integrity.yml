@@ -20,4 +20,6 @@ jobs:
           env_dir="$RUNNER_TEMP/acl-wheel-integrity"
           uv venv --python 3.13 "$env_dir"
           uv pip sync --python "$env_dir/bin/python" --no-build --require-hashes .github/requirements-wheel-integrity.txt
+          uv --no-config pip install --python "$env_dir/bin/python" --no-deps --no-build \
+            tests_artifacts/dependencies/controlplane_identity-0.16.1-py3-none-any.whl
           "$env_dir/bin/python" -m pytest -c /dev/null tests_tools
