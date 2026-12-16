@@ -17,7 +17,7 @@ P = "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7
 @pytest.fixture(scope="module")
 def state_url(require_docker):
     from testcontainers.postgres import PostgresContainer
-    with PostgresContainer("postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1", driver="psycopg") as pg:
+    with PostgresContainer("postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49", driver="psycopg") as pg:
         yield pg.get_connection_url()
 
 
@@ -130,7 +130,7 @@ def test_committed_state_survives_database_restart(require_docker, db_owner_sour
     from sqlalchemy.exc import OperationalError
     from testcontainers.postgres import PostgresContainer
     # A dedicated container avoids invalidating another test's cached host port.
-    with PostgresContainer("postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1", driver="psycopg") as pg:
+    with PostgresContainer("postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49", driver="psycopg") as pg:
         engine = create_engine(pg.get_connection_url())
         with engine.begin() as db:
             db.execute(text("CREATE ROLE controlplane; CREATE ROLE controlplane_app NOBYPASSRLS"))

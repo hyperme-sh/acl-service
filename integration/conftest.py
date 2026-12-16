@@ -40,7 +40,7 @@ def migrated_sync_url():
     password = uuid.uuid4().hex
     subprocess.run(["docker", "run", "--detach", "--name", name,
                     "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD=" + password,
-                    "postgres:16-alpine"], check=True, capture_output=True)
+                    "postgres:17.12-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428"], check=True, capture_output=True)
     try:
         port = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True).strip().rsplit(":", 1)[1]
         url = f"postgresql+psycopg://postgres:{password}@127.0.0.1:{port}/postgres"

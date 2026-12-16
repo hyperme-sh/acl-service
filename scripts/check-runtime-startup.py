@@ -11,6 +11,7 @@ import uuid
 
 # A size-capped tmpfs inside the disposable container, never a host path (same options as check-runtime-compatibility.py).
 TMPFS = ('--tmpfs', '/tmp:rw,nosuid,nodev,size=32m')
+POSTGRES_IMAGE = 'postgres:17.12-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428'
 
 
 def main():
@@ -21,8 +22,8 @@ def main():
         parser.error('An exact local image ID is required')
     subprocess.run(['docker', 'image', 'inspect', args.image_id], check=True, capture_output=True)
     # The dependency image is pulled before creating the internal network.
-    if subprocess.run(['docker', 'image', 'inspect', 'postgres:16-alpine'], capture_output=True).returncode:
-        subprocess.run(['docker', 'pull', 'postgres:16-alpine'], check=True, timeout=180)
+    if subprocess.run(['docker', 'image', 'inspect', POSTGRES_IMAGE], capture_output=True).returncode:
+        subprocess.run(['docker', 'pull', POSTGRES_IMAGE], check=True, timeout=180)
     prefix = 'acl-startup-' + uuid.uuid4().hex
     network, database, app, probe = (prefix + suffix for suffix in ('-net', '-db', '-app', '-probe'))
     password = secrets.token_hex(24)
@@ -49,7 +50,7 @@ def main():
     try:
         docker('network', 'create', '--internal', network)
         docker('run', '--detach', '--name', database, '--network', network,
-               '--env', 'POSTGRES_PASSWORD=' + password, 'postgres:16-alpine')
+               '--env', 'POSTGRES_PASSWORD=' + password, POSTGRES_IMAGE)
         schema = runpy.run_path(str(root / 'tests/db_schema.py'))
         with schema["checkout"](root / 'uv.lock') as source:
             run_probe('initialize', ('--mount', f'type=bind,src={source},dst=/db-schema,readonly'))
