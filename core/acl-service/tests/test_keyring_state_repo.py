@@ -18,7 +18,7 @@ P = "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7
 def state_url(require_docker):
     from testcontainers.postgres import PostgresContainer
     from spanopticon_tests.fixtures.postgres import normalize_sync_sqlalchemy_url
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer("postgres:17.12-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428") as pg:
         yield normalize_sync_sqlalchemy_url(pg.get_connection_url())
 
 
@@ -132,7 +132,7 @@ def test_committed_state_survives_database_restart(require_docker):
     from testcontainers.postgres import PostgresContainer
     from spanopticon_tests.fixtures.postgres import normalize_sync_sqlalchemy_url
     # A dedicated container avoids invalidating another test's cached host port.
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer("postgres:17.12-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428") as pg:
         engine = create_engine(normalize_sync_sqlalchemy_url(pg.get_connection_url()))
         with engine.begin() as db:
             db.execute(text("CREATE ROLE controlplane; CREATE ROLE controlplane_app NOBYPASSRLS"))
