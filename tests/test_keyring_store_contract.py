@@ -6,7 +6,7 @@ from threading import Barrier, RLock
 import pytest
 
 from acl_service.domain.keyring_store import MAX_GENERATION, KeyringState, KeyringStore, StoreRejected
-from acl_service.infrastructure.keyring_state_repo import PostgresKeyringStore
+from legacy_keyring_fixture import PostgresKeyringStore
 from test_keyring_state_repo import P, state_url, state_engine  # noqa: F401
 
 

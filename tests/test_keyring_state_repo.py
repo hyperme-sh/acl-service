@@ -5,7 +5,7 @@ from threading import Barrier
 import pytest
 from sqlalchemy import create_engine, event, text
 
-from acl_service.infrastructure.keyring_state_repo import (
+from legacy_keyring_fixture import (
     MAX_GENERATION, StoreRejected, compare_and_swap_verified as cas,
     observe_verified_head, read_state,
 )
