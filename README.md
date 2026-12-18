@@ -1641,3 +1641,11 @@ CI qualifies the current build. Historical registry image reviews have been reti
 Container builds and CI select images by version or channel tag. CI checks
 Dockerfiles, Compose files, and workflow image declarations for digest selectors.
 A resolved digest may be recorded as provenance.
+
+## Checkpoint replay storage
+
+Pass `PlaneCheckpointReplayStore()` to `sign_refresh_once`. Configure an HTTPS
+Plane origin in `HYPERMESH_PLANE_URL` or `PLANE_SERVICE_URL` and the dedicated
+`PLANE_ACL_CHECKPOINT_TOKEN`. Import all consumed commitments before switching
+issuers. Keep the existing enrollment lock through signing. A timeout, lost
+reply or duplicate rejects the request. A new attempt requires a new challenge.

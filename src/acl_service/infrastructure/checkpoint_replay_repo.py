@@ -1,36 +1,38 @@
-"""PostgreSQL durable checkpoint challenge consumption."""
-from sqlalchemy import text
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import SQLAlchemyError
-from controlplane_db.models import SociaclCheckpointRequest
+"""Plane commits a challenge exactly once before ACL signs."""
+import os
+import re
+import time
+
+import httpx
+
 from acl_service.infrastructure.witness_signer import WitnessRejected
 
 
-class PostgresCheckpointReplayStore:
-    def __init__(self, engine):
-        self._engine = engine
-
+class PlaneCheckpointReplayStore:
     def consume(self, request_hash: str, consumed_at: int, *, timeout_ms: int) -> None:
-        if (type(timeout_ms) is not int or not 1 <= timeout_ms <= 5000):
+        if (type(timeout_ms) is not int or not 1 <= timeout_ms <= 5000
+                or type(consumed_at) is not int or not 0 <= consumed_at <= 9007199254740991
+                or not isinstance(request_hash, str) or not re.fullmatch("[0-9a-f]{64}", request_hash)):
             raise WitnessRejected()
+        origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
+        token = os.getenv("PLANE_ACL_CHECKPOINT_TOKEN", "").strip()
+        deadline = time.monotonic() + timeout_ms / 1000
         try:
-            if self._engine.dialect.name != 'postgresql':
+            url = httpx.URL(origin.strip())
+            if (not token or url.scheme != "https" or not url.host or url.userinfo
+                    or url.query or url.fragment or url.path != "/"):
                 raise WitnessRejected()
-            with self._engine.begin() as connection:
-                # Force WAL flush before reporting consumption even if the role's
-                # default is asynchronous. A replica/backup rollback still needs
-                # independent operational protection.
-                connection.execute(text('SET LOCAL synchronous_commit = on'))
-                # Transaction-local settings cannot leak to later pooled borrowers.
-                # Bound contention and statement execution separately from the
-                # credential lease; neither timeout permits signing on uncertainty.
-                connection.execute(text("SELECT set_config('lock_timeout', :timeout, true), "
-                                        "set_config('statement_timeout', :timeout, true)"),
-                                   {'timeout': f'{timeout_ms}ms'})
-                result = connection.execute(insert(SociaclCheckpointRequest).values(
-                    request_hash=request_hash, consumed_at=consumed_at).on_conflict_do_nothing().returning(
-                        SociaclCheckpointRequest.request_hash)).scalar_one_or_none()
-                if result is None:
+            with httpx.Client(timeout=timeout_ms / 1000, trust_env=False, follow_redirects=False) as client:
+                response = client.post(
+                    url.join("/api/v1/hypermesh/internal/acl/checkpoints/consume"),
+                    headers={"Authorization": "Bearer " + token},
+                    json={"request_hash": request_hash, "consumed_at": consumed_at, "timeout_ms": timeout_ms},
+                )
+                if response.status_code != 200 or len(response.content) > 512:
                     raise WitnessRejected()
-        except SQLAlchemyError:
+                reply = response.json()
+            if (time.monotonic() >= deadline or not isinstance(reply, dict)
+                    or reply.get("consumed") is not True or reply.get("request_hash") != request_hash):
+                raise WitnessRejected()
+        except (ValueError, httpx.InvalidURL, httpx.HTTPError):
             raise WitnessRejected() from None
