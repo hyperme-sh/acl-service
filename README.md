@@ -385,7 +385,7 @@ SociACL sits beside those rules:
   `GET /api/v1/acl/sociacl/witness-policy` route serves the signed bundle only
   when publication is configured, and it fails closed on expiry, signature, or
   revision mismatch.
-- `KeyringStore` (`PostgresKeyringStore`) holds verified recovery and wrap
+- `KeyringStore` (`PlaneKeyringStore`) holds verified recovery and wrap
   ciphertext for a principal. The running app wires the session store only.
   The [recovery adapter inventory](docs/recovery-adapters.md) traces both
   storage paths and identifies where verified chain resolution belongs.
@@ -1649,3 +1649,10 @@ Plane origin in `HYPERMESH_PLANE_URL` or `PLANE_SERVICE_URL` and the dedicated
 `PLANE_ACL_CHECKPOINT_TOKEN`. Import all consumed commitments before switching
 issuers. Keep the existing enrollment lock through signing. A timeout, lost
 reply or duplicate rejects the request. A new attempt requires a new challenge.
+
+The verified keyring adapter uses the Plane HTTPS origin in
+`HYPERMESH_PLANE_URL` or `PLANE_SERVICE_URL` and the dedicated
+`PLANE_ACL_KEYRING_TOKEN`. Only the trusted verifier may submit signed changes.
+The adapter accepts up to 8 MiB of ciphertext per store. On conflict or an
+ambiguous response, read the state and verify again before signing a new write.
+The historical database adapter is retained only as a test fixture.
