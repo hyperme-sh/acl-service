@@ -449,7 +449,6 @@ dependencies are pinned in `pyproject.toml`:
 | --- | --- |
 | `acl-service` | 0.1.0 |
 | `casbin` | >=1.36.0 |
-| `casbin-sqlalchemy-adapter` | >=1.4.0 |
 | `cryptography` | >=46.0.0 |
 | `auth-service` | `hyperme-sh/auth-service` @ `47fc18da54f80b821029424eaac02c27b051399d` |
 | `controlplane-api` | `hyperme-sh/controlplane-api` @ `82fc8c2ca21531f1a3f7a695257b3465c4a347da` |

@@ -4,16 +4,15 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 import uuid
 
-import casbin
 import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
 from acl_service.infrastructure.membership_reader import PostgresMembershipReader
 from acl_service.infrastructure import policy_repo, share_repo
-from acl_service.infrastructure.casbin_adapter import TenantCasbinAdapter
-from acl_service.infrastructure.enforcer_factory import _RESOURCES, make_enforcer
 from controlplane_db.models import Group, Role, Tenant, User, UserGroupMembership
+
+from mixed_model_contract import test_mixed_model_loaders_under_rls  # noqa: F401
 
 
 @pytest.fixture(scope="module")
@@ -99,27 +98,6 @@ def test_post_commit_refresh_restores_rls_and_keeps_foreign_rows_hidden(restrict
         cx.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(seed.tb)})
         assert cx.scalar(text("SELECT count(*) FROM sociacl_share_links WHERE id=:id"), {"id": link.id}) == 0
         assert cx.scalar(text("SELECT count(*) FROM acl_casbin_rules WHERE id=:id"), {"id": row.id}) == 0
-
-
-@pytest.mark.parametrize("filename,extra", [("model_rbac.conf", None), ("model_abac.conf", "budget")])
-@pytest.mark.parametrize("filtered", [False, True])
-def test_mixed_model_loaders_under_rls(restricted_engine, seed, filename, extra, filtered):
-    subject = "model-subject-" + uuid.uuid4().hex
-    policy_repo.add_rule(restricted_engine, seed.ta, "p", [subject, "ai", "invoke"])
-    policy_repo.add_rule(restricted_engine, seed.ta, "p", [subject, "ai", "invoke", "budget"])
-    policy_repo.add_rule(restricted_engine, seed.tb, "p", ["foreign", "ai", "invoke"] + (["budget"] if extra else []))
-    if filtered:
-        model = casbin.Model()
-        model.load_model(str(_RESOURCES / filename))
-        adapter = TenantCasbinAdapter(restricted_engine, seed.ta)
-        adapter.load_filtered_policy(model, SimpleNamespace(ptype=[], v0=[], v1=[], v2=[], v3=[], v4=[], v5=[]))
-        enforcer = casbin.Enforcer(model)
-    else:
-        enforcer = make_enforcer(policy_repo.PostgresPolicyStore(restricted_engine), seed.ta, model_file=filename)
-    args = ["ai", "invoke"] + ([extra] if extra else [])
-    assert enforcer.enforce(subject, *args)
-    assert not enforcer.enforce("foreign", *args)
-    assert all(len(rule) == (4 if extra else 3) for rule in enforcer.get_policy())
 
 
 @pytest.mark.parametrize("state", ["active", "inactive", "deleted", "unbound", "user_tenant", "group_tenant", "membership_tenant"])
