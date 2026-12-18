@@ -3,27 +3,47 @@ from dataclasses import replace
 from threading import Barrier
 
 import pytest
-from sqlalchemy import event, text
-from sqlalchemy.exc import OperationalError
+import httpx
+from httpx import Client as HTTPClient
+from contextlib import contextmanager
+import json
+from threading import Lock
 
 from acl_service.infrastructure.witness_checkpoint_replay import sign_refresh_once as sign_with_store
-from acl_service.infrastructure.checkpoint_replay_repo import PostgresCheckpointReplayStore
+from acl_service.infrastructure.checkpoint_replay_repo import PlaneCheckpointReplayStore
 from acl_service.infrastructure.witness_checkpoint_authorization import RefreshEnrollment
 from acl_service.infrastructure.witness_signer import WitnessRejected
-from db_schema import assert_downgrade_refused
 from test_witness_checkpoint_authorization import ENROLLMENT, BODY, HEADER, NOW
 from test_witness_checkpoint_continuity import pinned  # noqa: F401
 from test_witness_checkpoint import ready, engine, state_engine, state_url, verify_response  # noqa: F401
 
 
 def sign_refresh_once(enrollment, engine, *args, **kwargs):
-    return sign_with_store(enrollment, PostgresCheckpointReplayStore(engine), *args, **kwargs)
+    return sign_with_store(enrollment, PlaneCheckpointReplayStore(), *args, **kwargs)
 
 
 @pytest.fixture
-def replay(ready, engine):
-    with engine.begin() as db: db.execute(text('TRUNCATE sociacl_checkpoint_requests'))
-    return engine
+def replay(monkeypatch):
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.example")
+    monkeypatch.setenv("PLANE_ACL_CHECKPOINT_TOKEN", "fixture")
+    records = {}
+    lock = Lock()
+    client = httpx.Client
+
+    def consume(request):
+        assert request.headers["authorization"] == "Bearer fixture"
+        assert request.url.path == "/api/v1/hypermesh/internal/acl/checkpoints/consume"
+        body = json.loads(request.content)
+        assert set(body) == {"request_hash", "consumed_at", "timeout_ms"}
+        key = body["request_hash"]
+        with lock:
+            if key in records:
+                return httpx.Response(409)
+            records[key] = body["consumed_at"]
+        return httpx.Response(200, json={"consumed": True, "request_hash": key})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(consume), **kw))
+    return records
 
 
 def issue(ready, config, replay, enrollment=ENROLLMENT, header=HEADER, **extra):
@@ -35,7 +55,6 @@ def issue(ready, config, replay, enrollment=ENROLLMENT, header=HEADER, **extra):
 def test_consumption_survives_reconnect(pinned, ready, replay):
     _, config, _ = pinned
     assert verify_response(issue(ready, config, replay))['client'] == ENROLLMENT.client
-    replay.dispose()
     with pytest.raises(WitnessRejected): issue(ready, config, replay)
 
 
@@ -73,33 +92,28 @@ def test_renewed_credential_does_not_reset_replay(pinned, ready, replay):
         issue(ready, config, replay, enrollment=replace(ENROLLMENT, expires_at=NOW+20))
 
 
-def test_commit_failure_never_signs(pinned, ready, replay, monkeypatch):
+@pytest.mark.parametrize("failure", ["timeout", "conflict", "wrong_hash", "unconfirmed", "redirect"])
+def test_uncertain_commit_never_signs(pinned, ready, replay, monkeypatch, failure):
     _, config, _ = pinned
-    def fail(*args): raise OperationalError('commit', {}, Exception('private detail'))
-    event.listen(replay, 'commit', fail)
-    monkeypatch.setattr(RefreshEnrollment, 'sign_refresh', lambda *a, **k: pytest.fail('signed after failed commit'))
-    try:
-        with pytest.raises(WitnessRejected): issue(ready, config, replay)
-    finally: event.remove(replay, 'commit', fail)
+
+    @contextmanager
+    def fail(*args, **kwargs):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("lost response")
+        status = {"conflict": 409, "redirect": 307}.get(failure, 200)
+        yield httpx.Response(status, json={"consumed": failure != "unconfirmed", "request_hash": "0"*64})
+
+    monkeypatch.setattr(HTTPClient, "stream", fail)
+    monkeypatch.setattr(RefreshEnrollment, "sign_refresh", lambda *a, **k: pytest.fail("signed without confirmation"))
+    with pytest.raises(WitnessRejected):
+        issue(ready, config, replay)
 
 
-def test_database_only_retains_commitment_and_time(pinned, ready, replay):
-    _, config, _ = pinned
-    issue(ready, config, replay)
-    with replay.connect() as db:
-        row = db.execute(text('SELECT * FROM sociacl_checkpoint_requests')).mappings().one()
-    assert set(row) == {'request_hash', 'consumed_at'}
-    assert len(row['request_hash']) == 64 and row['consumed_at'] == NOW
-
-
-def test_downgrade_cannot_erase_consumed_challenge(pinned, ready, replay, db_owner_source):
+def test_only_commitment_and_time_retained(pinned, ready, replay):
     _, config, _ = pinned
     issue(ready, config, replay)
-    assert_downgrade_refused(
-        replay, db_owner_source, "platform_0056_witness_policy",
-        "cannot discard checkpoint replay history",
-    )
-    with pytest.raises(WitnessRejected): issue(ready, config, replay)
+    (digest, timestamp), = replay.items()
+    assert len(digest) == 64 and timestamp == NOW
 
 
 def test_new_challenge_can_follow_consumed_request(pinned, ready, replay):
@@ -118,41 +132,3 @@ def test_invalid_replay_timeout_rejected_before_database(pinned, ready, timeout)
     _, config, _ = pinned
     with pytest.raises(WitnessRejected):
         issue(ready, config, object(), replay_timeout_ms=timeout)
-
-
-def test_locked_replay_table_times_out_without_signing(pinned, ready, replay, monkeypatch):
-    _, config, _ = pinned
-    with replay.connect() as db:
-        previous = tuple(db.execute(text('SHOW ' + setting)).scalar_one()
-                         for setting in ('lock_timeout', 'statement_timeout'))
-    with monkeypatch.context() as patch:
-        patch.setattr(RefreshEnrollment, 'sign_refresh',
-                      lambda *a, **k: pytest.fail('signed after lock timeout'))
-        with replay.begin() as blocker:
-            blocker.execute(text('LOCK TABLE sociacl_checkpoint_requests IN ACCESS EXCLUSIVE MODE'))
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(issue, ready, config, replay, replay_timeout_ms=50)
-                with pytest.raises(WitnessRejected):
-                    future.result(timeout=10)
-    with replay.connect() as db:
-        assert tuple(db.execute(text('SHOW ' + setting)).scalar_one()
-                     for setting in ('lock_timeout', 'statement_timeout')) == previous
-        assert db.execute(text('SELECT count(*) FROM sociacl_checkpoint_requests')).scalar_one() == 0
-    assert issue(ready, config, replay)
-
-
-def test_slow_replay_statement_times_out_without_signing(pinned, ready, replay, monkeypatch):
-    _, config, _ = pinned
-    def slow_insert(conn, cursor, statement, parameters, context, executemany):
-        if statement.startswith('INSERT INTO sociacl_checkpoint_requests'):
-            conn.exec_driver_sql('SELECT pg_sleep(1)')
-    event.listen(replay, 'before_cursor_execute', slow_insert)
-    try:
-        with monkeypatch.context() as patch:
-            patch.setattr(RefreshEnrollment, 'sign_refresh',
-                          lambda *a, **k: pytest.fail('signed after statement timeout'))
-            with pytest.raises(WitnessRejected):
-                issue(ready, config, replay, replay_timeout_ms=50)
-    finally:
-        event.remove(replay, 'before_cursor_execute', slow_insert)
-    assert issue(ready, config, replay)
