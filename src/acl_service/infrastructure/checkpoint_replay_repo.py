@@ -1,5 +1,6 @@
 """Plane commits a challenge exactly once before ACL signs."""
 import os
+import json
 import re
 import time
 
@@ -23,14 +24,19 @@ class PlaneCheckpointReplayStore:
                     or url.query or url.fragment or url.path != "/"):
                 raise WitnessRejected()
             with httpx.Client(timeout=timeout_ms / 1000, trust_env=False, follow_redirects=False) as client:
-                response = client.post(
-                    url.join("/api/v1/hypermesh/internal/acl/checkpoints/consume"),
-                    headers={"Authorization": "Bearer " + token},
+                with client.stream(
+                    "POST", url.join("/api/v1/hypermesh/internal/acl/checkpoints/consume"),
+                    headers={"Authorization": "Bearer " + token, "Accept-Encoding": "identity"},
                     json={"request_hash": request_hash, "consumed_at": consumed_at, "timeout_ms": timeout_ms},
-                )
-                if response.status_code != 200 or len(response.content) > 512:
-                    raise WitnessRejected()
-                reply = response.json()
+                ) as response:
+                    if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+                        raise WitnessRejected()
+                    data = bytearray()
+                    for chunk in response.iter_bytes():
+                        if time.monotonic() >= deadline or len(data) + len(chunk) > 512:
+                            raise WitnessRejected()
+                        data.extend(chunk)
+                    reply = json.loads(data)
             if (time.monotonic() >= deadline or not isinstance(reply, dict)
                     or reply.get("consumed") is not True or reply.get("request_hash") != request_hash):
                 raise WitnessRejected()

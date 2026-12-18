@@ -5,6 +5,7 @@ from threading import Barrier
 import pytest
 import httpx
 from httpx import Client as HTTPClient
+from contextlib import contextmanager
 import json
 from threading import Lock
 
@@ -95,13 +96,14 @@ def test_renewed_credential_does_not_reset_replay(pinned, ready, replay):
 def test_uncertain_commit_never_signs(pinned, ready, replay, monkeypatch, failure):
     _, config, _ = pinned
 
+    @contextmanager
     def fail(*args, **kwargs):
         if failure == "timeout":
             raise httpx.ReadTimeout("lost response")
         status = {"conflict": 409, "redirect": 307}.get(failure, 200)
-        return httpx.Response(status, json={"consumed": failure != "unconfirmed", "request_hash": "0"*64})
+        yield httpx.Response(status, json={"consumed": failure != "unconfirmed", "request_hash": "0"*64})
 
-    monkeypatch.setattr(HTTPClient, "post", fail)
+    monkeypatch.setattr(HTTPClient, "stream", fail)
     monkeypatch.setattr(RefreshEnrollment, "sign_refresh", lambda *a, **k: pytest.fail("signed without confirmation"))
     with pytest.raises(WitnessRejected):
         issue(ready, config, replay)
