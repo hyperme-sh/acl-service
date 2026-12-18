@@ -25,7 +25,7 @@ COPY src/acl_service/infrastructure/epoch_verifier.py admission/test_epoch_nativ
 WORKDIR /checks
 CMD ["python", "-m", "unittest", "-v", "test_epoch_native"]
 
-FROM node:26.14.0-bookworm-slim AS verifier
+FROM node:26.15.0-bookworm-slim AS verifier
 WORKDIR /opt/acl-admission
 COPY admission/package.json admission/package-lock.json ./
 COPY admission/vendor/sociacl-ids-0.12.0.tgz admission/vendor/sociacl-0.2.0.tgz ./vendor/
