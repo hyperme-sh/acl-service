@@ -2,15 +2,13 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import uuid
-import casbin
 import pytest
-from importlib.resources import files
 from starlette.requests import Request
-from controlplane_db.models import AclCasbinRule
+from acl_service.domain.policy_store import PolicyRecord
 from spanopticon_models.sociacl import SociACLRequestContext
 from acl_service.domain import sociacl_evaluator as evaluator
 from acl_service.infrastructure import share_repo, policy_repo
-from acl_service.infrastructure.casbin_adapter import TenantCasbinAdapter
+from acl_service.infrastructure.enforcer_factory import make_enforcer
 from acl_service.deps import optional_authenticated_user
 
 @pytest.mark.parametrize('trusted', [None, 'verified-subject'])
@@ -42,28 +40,17 @@ async def test_optional_identity_verifies_bearer_and_mfa_path(monkeypatch):
     ('model_rbac.conf', ('alice','resource','read')),
     ('model_abac.conf', ('alice','resource','read','budget')),
 ])
-@pytest.mark.parametrize('filtered', [False, True])
-def test_mixed_model_rows_load_without_cross_model_policies(filename, args, filtered):
+@pytest.mark.parametrize('reverse', [False, True])
+def test_mixed_model_rows_load_without_cross_model_policies(filename, args, reverse):
     tid = uuid.uuid4()
-    rows = [AclCasbinRule(tenant_id=tid, ptype='p',v0='alice',v1='resource',v2='read'),
-            AclCasbinRule(tenant_id=tid, ptype='p',v0='alice',v1='resource',v2='read',v3='budget')]
-    class Query:
-        def filter(self,*args): return self
-        def order_by(self,*args): return self
-        def all(self): return rows
-    adapter = object.__new__(TenantCasbinAdapter)
-    adapter._db_class = AclCasbinRule
-    adapter._tenant_uuid = tid
-    adapter._softdelete_query = lambda query: query
-    adapter.filter_query = lambda query, filt: query
-    @contextmanager
-    def scope(): yield SimpleNamespace(query=lambda model: Query())
-    adapter._session_scope = scope
-    model = casbin.Model()
-    model.load_model_from_text(files('acl_service').joinpath('resources',filename).read_text())
-    if filtered: adapter.load_filtered_policy(model, None)
-    else: adapter.load_policy(model)
-    enforcer = casbin.Enforcer(model)
+    rows = [PolicyRecord(1, 'p', 'alice', 'resource', 'read'),
+            PolicyRecord(2, 'p', 'alice', 'resource', 'read', 'budget'),
+            PolicyRecord(3, 'p', 'stranger', 'resource', None, 'budget'),
+            PolicyRecord(4, 'unexpected', 'stranger', 'resource', 'read')]
+    store = Mock()
+    store.list_rules.return_value = rows[::-1] if reverse else rows
+    enforcer = make_enforcer(store, tid, model_file=filename)
+    store.list_rules.assert_called_once_with(tid)
     assert enforcer.enforce(*args)
     assert len(enforcer.get_policy()) == 1
     assert not enforcer.enforce('stranger', *args[1:])
