@@ -32,14 +32,18 @@ runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/package.y
 for QUALIFICATION_RUN in $runs; do
   producers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
     jq -rs '
-      [.[].jobs[] | select(.name == "stage") | select(.conclusion == "success" and
-        any(.steps[]; (.name | startswith("Stage only this run")) and .conclusion == "success"))] |
-      sort_by([.run_attempt,.id]) | reverse | .[] | [.run_attempt,.id] | @tsv')
-  while IFS=$'\t' read -r qualification_attempt job; do
+      [.[].jobs[]] as $jobs
+      | [$jobs[] | select(.name == "stage") | select(.conclusion == "success" and
+          any(.steps[]; (.name | startswith("Stage only this run")) and .conclusion == "success"))] as $stages
+      | [$jobs[] | select(.name == "runtime-replay" and .conclusion == "success")] as $replays
+      | [$stages[] as $stage | $replays[] | select(.run_attempt >= $stage.run_attempt)
+          | [$stage.run_attempt, $stage.id, .run_attempt]]
+      | sort_by([.[2], .[0]]) | reverse | .[] | @tsv')
+  while IFS=$'\t' read -r stage_attempt job replay_attempt; do
     [[ -n "$job" ]] || continue
-    attempt_status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$qualification_attempt" --jq .conclusion)
+    attempt_status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$replay_attempt" --jq .conclusion)
     [[ "$attempt_status" == success ]] || continue
-    qualified_tag="sha-$tag_sha-$QUALIFICATION_RUN-$qualification_attempt"
+    qualified_tag="sha-$tag_sha-$QUALIFICATION_RUN-$stage_attempt"
     digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
       awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
       sort -u)
