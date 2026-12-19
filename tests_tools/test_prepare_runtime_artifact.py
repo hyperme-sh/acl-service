@@ -32,7 +32,7 @@ def qualified(tmp_path, monkeypatch):
     # Main qualification after candidate creation moved into the package job.
     # Keep this API fixture independent of the verifier's required-job set.
     jobs = [{'id': n, 'name': name, 'status': 'completed', 'conclusion': 'success'}
-            for n, name in enumerate(('source', 'package', 'image', 'runtime-replay'), 1)]
+            for n, name in enumerate(('source', 'package', 'stage', 'runtime-replay'), 1)]
     return path, run, artifact, jobs
 
 
