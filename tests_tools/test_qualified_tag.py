@@ -37,12 +37,14 @@ elif "workflows/package.yml/runs" in arguments:
         "head_branch": "main", "path": ".github/workflows/package.yml",
         "head_repository": {"full_name": owner}, "repository": {"full_name": owner}}]}]))
 elif "/runs/32/jobs?" in arguments:
-    name = "Publish TEST / sha-" + sha + "-32-1 / " + os.environ["DIGEST"]
     print(json.dumps({"jobs": [{"id": 37, "run_attempt": 2, "conclusion": "success",
-        "name": name, "steps": [{"name": "Publish qualified current main to moving TEST",
-                                 "conclusion": "success"}]}]}))
+        "name": "stage", "steps": [{"name": "Stage only this run's image in GHCR",
+                                    "conclusion": "success"}]}]}))
 elif "/runs/32/attempts/2" in arguments:
     print("success")
+elif "/actions/jobs/37/logs" in arguments:
+    tag = "sha-" + sha + "-32-2:"
+    print(f"layer {tag} digest: {os.environ['DIGEST']} size: 1")
 else:
     sys.exit("Unexpected request: " + arguments)
 """)
@@ -53,5 +55,5 @@ else:
              "GITHUB_REPOSITORY": "hyperme-sh/acl-service", "SHA": SHA, "DIGEST": DIGEST,
              "PUBLISHED": DIGEST if published else ""},
     )
-    tag = "v1.0.1" if published else f"sha-{SHA}-32-1"
+    tag = "v1.0.1" if published else f"sha-{SHA}-32-2"
     assert selected.split() == [SHA, tag, DIGEST]

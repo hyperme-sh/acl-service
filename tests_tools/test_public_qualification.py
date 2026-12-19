@@ -1,5 +1,4 @@
 from pathlib import Path
-import os
 import runpy
 import subprocess
 
@@ -25,16 +24,14 @@ def test_runtime_transport_is_qualified_ghcr_with_no_actions_archives():
     workflow = (ROOT / '.github/workflows/package.yml').read_text()
     assert 'upload-artifact' not in workflow and 'download-artifact' not in workflow
     assert 'create-github-app-token' not in workflow
-    stage, rest = workflow.split('  stage:\n')[1].split('  runtime-replay:\n')
-    replay, publish = rest.split('  image:\n')
-    for writer in (stage, publish):
-        assert 'packages: write' in writer and 'actions/checkout@' not in writer
-        assert 'scripts/' not in writer
+    assert ':test' not in workflow and ':prod' not in workflow
+    assert 'skopeo copy' not in workflow
+    stage, replay = workflow.split('  stage:\n')[1].split('  runtime-replay:\n')
+    assert 'packages: write' in stage and 'actions/checkout@' not in stage
+    assert 'scripts/' not in stage
     assert 'packages: read' in replay and 'packages: write' not in replay
-    assert 'needs: [stage, runtime-replay]' in publish
-    assert '"docker://$repository@$DIGEST" "docker://$repository:test"' in publish
+    assert '  image:' not in workflow
     assert 'EXPECTED_IMAGE_ID' in workflow
     assert 'scripts/check-runtime-startup.py' in workflow
-    assert '"$current" == "$GITHUB_SHA"' in workflow
     assert 'workflow_dispatch:' not in workflow
     assert 'env GITHUB_ACTIONS="$GITHUB_ACTIONS" RELEASE_CANDIDATE_DIR=' in workflow
