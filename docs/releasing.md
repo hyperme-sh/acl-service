@@ -12,3 +12,9 @@ Pull-request and `main` checks still build and test the source, including any cl
 The owner stable runtime workflow verifies the requested version tag, a successful
 qualification run for that source, and [release compatibility](release-policy.md)
 before publishing the OCI version.
+
+## Azure registry configuration
+
+Set `ACR_NAME` in the `acl-azure-release` GitHub environment
+before publishing. Use the registry name alone, without `.azurecr.io` or an image
+path. Publication stops if the name is missing or malformed.
