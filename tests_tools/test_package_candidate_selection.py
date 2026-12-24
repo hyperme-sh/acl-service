@@ -10,6 +10,8 @@ def test_preparation_verifies_both_wheels_against_independent_source():
 
 def test_azure_identity_is_isolated_from_repository_code():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/publish-azure-runtime.yml").read_text()
+    assert 'ACR_NAME: ${{ vars.ACR_NAME }}' in workflow
+    assert ': "${ACR_NAME:?}"' in workflow
     assert "id-token: write" in workflow
     assert "actions/checkout@" not in workflow and "scripts/" not in workflow
     assert "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION_TAG" in workflow
