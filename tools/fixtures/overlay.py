@@ -8,7 +8,7 @@ from pathlib import Path
 from re import compile as compile_pattern
 
 SEMVER = compile_pattern(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-ACL_RUNTIME = "ghcr.io/hyperme-sh/acl-service/runtime"
+ACL_RUNTIME = "ghcr.io/hyperme-sh/acl-service"
 
 
 def render(image):

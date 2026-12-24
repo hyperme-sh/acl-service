@@ -31,18 +31,13 @@ class StableBaselineTest(unittest.TestCase):
         self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))
 
 
-    def test_stable_publication_uses_the_verified_tag_snapshot(self):
+    def test_publication_verifies_registry_manifests(self):
         root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/publish-stable-runtime.yml").read_text()
-        assert 'snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"' in workflow
-        assert '"dir:$qualified_snapshot" "docker://$target"' in workflow
-        assert 'sha256sum --check --status' in workflow
-        qualify, publish = workflow.split("  publish:\n")
-        assert 'scripts/check-runtime-compatibility.py' in qualify
-        assert 'packages: write' not in qualify
-        assert 'actions/checkout@' not in publish and 'bash scripts/' not in publish
-        assert 'needs.qualify.outputs.digest' in publish and 'sha256sum --check --status' in publish
-        assert '$repository@$' not in workflow
+        workflow = (root / ".github/workflows/publish-azure-runtime.yml").read_text()
+        assert 'digest "$acr:$version"' in workflow
+        assert 'digest "$repo:latest"' in workflow
+        assert '--preserve-digests' in workflow
+        assert 'actions/checkout@' not in workflow
 
 def test_recovery_release_only_admits_its_four_operations(monkeypatch):
     from copy import deepcopy

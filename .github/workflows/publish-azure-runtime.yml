@@ -1,129 +1,140 @@
-name: Publish the protected ACL runtime to Azure
-
+# Generated from the Infra dual-registry publisher. Keep the local filename for OIDC.
+name: Publish the main runtime to both registries
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      version:
-        description: Exact authorized stable release tag
-        required: true
+      artifact:
         type: string
-      registry:
-        description: Azure release registry destination
         required: true
-        default: shared
-        type: choice
-        options: [shared]
-
 permissions: {}
 concurrency:
-  group: acl-azure-release
-  cancel-in-progress: false
-
+  group: main-runtime-publication
+  queue: max
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'hyperme-sh/acl-service' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: acl-azure-release
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     permissions:
-      contents: read
-      packages: read
+      contents: write
+      packages: write
       id-token: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION_TAG: ${{ inputs.version }}
     steps:
-      - name: Verify the stable version and image source before Azure sign-in
-        id: release
-        shell: bash
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/image
+      - name: Check the single image before registry login
+        env:
+          ACR_NAME: ${{ vars.ACR_NAME }}
         run: |
           set -euo pipefail
-          [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION_TAG" --jq .sha)
-          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/pyproject.toml?ref=$revision" |
-            python3 -c 'import sys, tomllib; sys.exit(tomllib.load(sys.stdin.buffer)["project"]["version"] != sys.argv[1])' "${VERSION_TAG#v}"
-          export DOCKER_CONFIG
-          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-version.XXXXXX")
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$DOCKER_CONFIG/config.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          repository=ghcr.io/hyperme-sh/acl-service/runtime
-          digest=$(docker buildx imagetools inspect "$repository:$VERSION_TAG" --format '{{ .Manifest.Digest }}')
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          skopeo --override-os linux --override-arch amd64 inspect --config --authfile "$DOCKER_CONFIG/config.json" "docker://$repository@$digest" |
-            jq -e --arg revision "$revision" --arg source "https://github.com/$GITHUB_REPOSITORY" '
-              .config.Labels["org.opencontainers.image.revision"] == $revision and
-              .config.Labels["org.opencontainers.image.source"] == $source' >/dev/null
-          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-
-      - name: Scope the Azure CLI configuration to this job
-        shell: bash
-        run: printf 'AZURE_CONFIG_DIR=%s/acl-release-azure\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-
+          : "${ACR_NAME:?}"
+          [[ "$ACR_NAME" =~ ^[a-z0-9]{5,50}$ ]]
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y skopeo; }
+          skopeo inspect --config "docker-archive:$RUNNER_TEMP/image/runtime.tar" |
+            jq -e --arg sha "$GITHUB_SHA" '.config.Labels["org.opencontainers.image.revision"] == $sha' >/dev/null
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
-
-      - name: Copy the qualified image without rebuilding and verify the tag
+      - name: Publish one manifest and verify both tags
         env:
-          DIGEST: ${{ steps.release.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
           ACR_NAME: ${{ vars.ACR_NAME }}
           ACR_TENANT: ${{ vars.AZURE_TENANT_ID }}
-        shell: bash
         run: |
           set -euo pipefail
-          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           : "${ACR_NAME:?}"
           [[ "$ACR_NAME" =~ ^[a-z0-9]{5,50}$ ]]
-          registry="$ACR_NAME"
-          server="$registry.azurecr.io"
-          source="ghcr.io/hyperme-sh/acl-service/runtime"
-          repository=acl-service
-          target="$server/$repository:$VERSION_TAG"
-          export DOCKER_CONFIG
-          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-release-docker.XXXXXX")
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          refresh=$(az account get-access-token --resource https://containerregistry.azure.net --query accessToken -o tsv |
+          server="${ACR_NAME}.azurecr.io"
+          ghcr="ghcr.io/$GITHUB_REPOSITORY"
+          acr="$server/acl-service"
+          work=$(mktemp -d "$RUNNER_TEMP/publish.XXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          export REGISTRY_AUTH_FILE="$work/auth.json"
+          current_main() {
+            local head
+            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            [[ "$head" == "$GITHUB_SHA" ]] || { echo 'Superseded main build'; exit 0; }
+          }
+          current_main
+          gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[] | [.name,.commit.sha] | @tsv' > "$work/tags"
+          version=$(python3 - "$work/tags" "$GITHUB_SHA" <<'PY'
+          import re
+          import sys
+          versions = {}
+          with open(sys.argv[1], encoding="utf-8") as tags:
+              for line in tags:
+                  tag, sha = line.rstrip().split("\t")
+                  if re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
+                      versions[tuple(map(int, tag[1:].split(".")))] = sha
+          if not versions:
+              raise SystemExit("No stable release baseline")
+          highest = max(versions)
+          major, minor, patch = highest
+          if versions[highest] != sys.argv[2]:
+              patch += 1
+          print(f"v{major}.{minor}.{patch}")
+          PY
+          )
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          az account get-access-token --resource https://containerregistry.azure.net --query accessToken -o tsv |
             tr -d '\r\n' | curl --disable -fsS --max-time 30 "https://$server/oauth2/exchange" \
-              --data 'grant_type=access_token' --data-urlencode "tenant=$ACR_TENANT" \
-              --data-urlencode "service=$server" --data-urlencode 'access_token@-' | jq -er .refresh_token)
-          printf '%s' "$refresh" |
-            docker login "$server" --username 00000000-0000-0000-0000-000000000000 --password-stdin
-          metadata_token=$(printf '%s' "$refresh" | curl --disable -fsS --max-time 30 "https://$server/oauth2/token" \
-            --data 'grant_type=refresh_token' --data-urlencode "service=$server" \
-            --data-urlencode "scope=repository:$repository:metadata_read,metadata_write" \
-            --data-urlencode 'refresh_token@-' | jq -er .access_token)
-          unset refresh
-          metadata() {
-            printf 'header = "Authorization: Bearer %s"\n' "$metadata_token" |
-              curl --disable -fsS --max-time 30 --config - "$@"
+              --data grant_type=access_token --data-urlencode "tenant=${ACR_TENANT:?}" \
+              --data-urlencode "service=$server" --data-urlencode 'access_token@-' |
+            jq -er '.refresh_token | select(type == "string" and length > 0)' |
+            skopeo login --username 00000000-0000-0000-0000-000000000000 --password-stdin "$server"
+          digest() {
+            skopeo inspect --raw "docker://$1" > "$work/raw" || return 1
+            skopeo manifest-digest "$work/raw"
           }
-          manifest_digest() {
-            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          # Only a confirmed missing manifest permits a new write.
+          inspect_version() {
+            local target=$1 found
+            if skopeo inspect --raw "docker://$target" > "$work/existing" 2>"$work/error"; then
+              found=$(jq -er '.config.digest' "$work/existing") || return 1
+              [[ "$found" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+              if [[ "$found" == "$image_id" ]]; then echo same; else echo occupied; fi
+            elif grep -Eiq 'manifest unknown|name unknown|MANIFEST_UNKNOWN|NAME_UNKNOWN' "$work/error"; then
+              echo missing
+            else
+              cat "$work/error" >&2
+              return 1
+            fi
           }
-          test "$(manifest_digest "$source:$VERSION_TAG")" = "$DIGEST"
-          if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
-            test "$(manifest_digest "$target")" = "$DIGEST"
-          elif [[ "$(cat "$DOCKER_CONFIG/lookup.err")" == "no such manifest: $target" ||
-                    "$(cat "$DOCKER_CONFIG/lookup.err")" == "manifest unknown" ]]; then
-            snapshot="$DOCKER_CONFIG/qualified"
-            mkdir "$snapshot"
-            skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests \
-              "docker://$source:$VERSION_TAG" "dir:$snapshot"
-            printf '%s  %s\n' "${DIGEST#sha256:}" "$snapshot/manifest.json" | sha256sum --check --status
-            skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests \
-              "dir:$snapshot" "docker://$target"
-          else
-            cat "$DOCKER_CONFIG/lookup.err" >&2
-            exit 1
+          archive="docker-archive:$RUNNER_TEMP/image/runtime.tar"
+          image_id="sha256:$(skopeo inspect --config --raw "$archive" | sha256sum | cut -d' ' -f1)"
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          for ((attempt=0; ; attempt++)); do
+            ((attempt < 100)) || { echo 'Too many occupied patches' >&2; exit 1; }
+            gh_state=$(inspect_version "$ghcr:$version")
+            acr_state=$(inspect_version "$acr:$version")
+            if [[ "$gh_state" != occupied && "$acr_state" != occupied ]]; then break; fi
+            if grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
+              echo "Conflicting image for tagged commit $version" >&2
+              exit 1
+            fi
+            # A superseded run may have published only one registry before failing.
+            version="${version%.*}.$((${version##*.} + 1))"
+          done
+          if [[ "$gh_state" == missing ]]; then
+            skopeo copy --retry-times 3 "$archive" "docker://$ghcr:$version"
           fi
-          test "$(manifest_digest "$target")" = "$DIGEST"
-          tag_url="https://$server/acr/v1/$repository/_tags/$VERSION_TAG?api-version=2021-07-01"
-          manifest_url="https://$server/acr/v1/$repository/_manifests/$DIGEST?api-version=2021-07-01"
-          metadata "$tag_url" | jq -e --arg digest "$DIGEST" '.tag | .digest == $digest' >/dev/null
-          metadata "$manifest_url" | jq -e --arg digest "$DIGEST" '.manifest | .digest == $digest' >/dev/null
-          unset metadata_token
-          printf 'Verified %s at %s\n' "$target" "$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha=$(digest "$ghcr:$version")
+          [[ "$sha" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ "$acr_state" == missing ]]; then
+            skopeo copy --retry-times 3 --preserve-digests "docker://$ghcr@$sha" "docker://$acr:$version"
+          fi
+          [[ "$(digest "$acr:$version")" == "$sha" ]]
+          if ! grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" --silent
+          fi
+          current_main
+          for repo in "$ghcr" "$acr"; do
+            skopeo copy --retry-times 3 --preserve-digests "docker://$ghcr@$sha" "docker://$repo:latest"
+            [[ "$(digest "$repo:latest")" == "$sha" ]]
+          done
+          echo "Verified $ghcr and $acr at $version and latest ($sha)" | tee -a "$GITHUB_STEP_SUMMARY"
