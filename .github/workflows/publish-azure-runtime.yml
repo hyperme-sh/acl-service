@@ -69,12 +69,15 @@ jobs:
       - name: Copy the qualified image without rebuilding and verify the tag
         env:
           DIGEST: ${{ steps.release.outputs.digest }}
+          ACR_NAME: ${{ vars.ACR_NAME }}
           ACR_TENANT: ${{ vars.AZURE_TENANT_ID }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-          registry=acrfybercg47
+          : "${ACR_NAME:?}"
+          [[ "$ACR_NAME" =~ ^[a-z0-9]{5,50}$ ]]
+          registry="$ACR_NAME"
           server="$registry.azurecr.io"
           source="ghcr.io/hyperme-sh/acl-service/runtime"
           repository=acl-service
