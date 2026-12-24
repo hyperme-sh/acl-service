@@ -14,3 +14,6 @@ tag and moving `latest` on current main. Rerun a failed publishing job
 within the same run. Existing conflicting versions fail closed.
 
 No manual version dispatch is needed. Production promotion is separate.
+
+GHCR paths use lowercase names. An existing OCI index or Docker manifest list
+occupies its version. The publisher skips that patch without replacing it.

@@ -50,7 +50,7 @@ jobs:
           : "${ACR_NAME:?}"
           [[ "$ACR_NAME" =~ ^[a-z0-9]{5,50}$ ]]
           server="${ACR_NAME}.azurecr.io"
-          ghcr="ghcr.io/$GITHUB_REPOSITORY"
+          ghcr="ghcr.io/${GITHUB_REPOSITORY,,}"
           acr="$server/acl-service"
           work=$(mktemp -d "$RUNNER_TEMP/publish.XXXXXX")
           trap 'rm -rf -- "$work"' EXIT
@@ -95,6 +95,11 @@ jobs:
           inspect_version() {
             local target=$1 found
             if skopeo inspect --raw "docker://$target" > "$work/existing" 2>"$work/error"; then
+              # An index occupies the tag even though it has no image config.
+              if jq -e '.schemaVersion == 2 and (.manifests | type == "array")' "$work/existing" >/dev/null; then
+                echo occupied
+                return
+              fi
               found=$(jq -er '.config.digest' "$work/existing") || return 1
               [[ "$found" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
               if [[ "$found" == "$image_id" ]]; then echo same; else echo occupied; fi

@@ -30,6 +30,7 @@ skopeo() {
       if [[ "${!#}" == *:v* && ! -f "$RUNNER_TEMP/${target//\//_}" ]]; then
         if [[ "$LOOKUP" == missing || "$LOOKUP" == mismatch || "$target" == *:v0.2.12 ]]; then echo "manifest unknown" >&2; return 1; fi
         if [[ "$LOOKUP" == denied ]]; then echo denied >&2; return 1; fi
+        if [[ "$LOOKUP" == index ]]; then echo '{"schemaVersion":2,"manifests":[]}'; return; fi
         echo '{"config":{"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}'; return
       fi
       echo "${!#}" ;;
@@ -91,6 +92,12 @@ class DualPublisher(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(all(ref.endswith(":v0.2.12") for ref in writes[:2]))
         self.assertEqual(writes[2], "tagged")
+
+    def test_index_occupies_patch_and_ghcr_path_is_lowercase(self):
+        result, writes = self.run_job(LOOKUP="index", GITHUB_REPOSITORY="HyperMe-Sh/acl-service")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes[0], "docker://ghcr.io/hyperme-sh/acl-service:v0.2.12")
+        self.assertTrue(writes[1].endswith(":v0.2.12"))
 
     def test_digest_mismatch_stops_before_git_tag_and_latest(self):
         result, writes = self.run_job(LOOKUP="mismatch")
