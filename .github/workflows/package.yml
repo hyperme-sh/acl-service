@@ -57,15 +57,12 @@ jobs:
         if: always()
         run: rm -rf -- "$RELEASE_CANDIDATE_DIR"
   stage:
+    outputs:
+      artifact: ${{ steps.runtime_export.outputs.artifact }}
     if: github.repository == 'hyperme-sh/acl-service'
     needs: package
     permissions:
       contents: read
-      packages: write
-    outputs:
-      image-id: ${{ steps.build.outputs.id }}
-      tag: ${{ steps.push.outputs.tag }}
-      digest: ${{ steps.push.outputs.digest }}
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
@@ -81,56 +78,48 @@ jobs:
             --label org.opencontainers.image.source=https://github.com/hyperme-sh/acl-service \
             "https://github.com/hyperme-sh/acl-service.git#$GITHUB_SHA"
           printf 'id=%s\n' "$(cat "$DOCKER_CONFIG/image-id")" >> "$GITHUB_OUTPUT"
-      - name: Stage only this run's image in GHCR
-        id: push
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE_ID: ${{ steps.build.outputs.id }}
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]]
-          repository=ghcr.io/hyperme-sh/acl-service/runtime
-          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          target="$repository:$tag"
-          export DOCKER_CONFIG
-          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-stage.XXXXXX")
-          trap 'docker image rm "$target" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
-            echo "This run's image tag already exists" >&2
-            exit 1
-          fi
-          error=$(cat "$DOCKER_CONFIG/lookup.err")
-          [[ "$error" == "no such manifest: $target" || "$error" == "manifest unknown" ]]
-          docker tag "$IMAGE_ID" "$target"
-          docker push "$target"
-          digest=$(docker buildx imagetools inspect "$target" --format '{{ .Manifest.Digest }}')
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf 'tag=%s\ndigest=%s\n' "$tag" "$digest" >> "$GITHUB_OUTPUT"
-  runtime-replay:
-    needs: stage
-    permissions:
-      contents: read
-      packages: read
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 15
-    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Pull and replay exact qualified GHCR bytes
+      - name: Check the exact local image before publication
         env:
-          GHCR_TOKEN: ${{ github.token }}
-          QUALIFIED_DIGEST: ghcr.io/hyperme-sh/acl-service/runtime@${{ needs.stage.outputs.digest }}
-          EXPECTED_IMAGE_ID: ${{ needs.stage.outputs.image-id }}
+          EXPECTED_IMAGE_ID: ${{ steps.build.outputs.id }}
         run: |
-          set -euo pipefail
-          [[ "$QUALIFIED_DIGEST" =~ ^ghcr.io/hyperme-sh/acl-service/runtime@sha256:[a-f0-9]{64}$ ]]
-          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/acl-replay.XXXXXX")
-          trap 'docker image rm "$QUALIFIED_DIGEST" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          unset GHCR_TOKEN
-          docker pull "$QUALIFIED_DIGEST"
-          test "$(docker image inspect "$QUALIFIED_DIGEST" --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID"
           bash scripts/anonymous-command.sh bash scripts/check-image.sh "$EXPECTED_IMAGE_ID"
           bash scripts/anonymous-command.sh python3 scripts/check-runtime-startup.py "$EXPECTED_IMAGE_ID"
+      - name: Export the tested runtime
+        id: runtime_export
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.id }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/runtime.XXXXXX")
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "artifact=runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          docker image save -o "$dir/runtime.tar" "$IMAGE_ID"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.runtime_export.outputs.artifact }}
+          path: ${{ steps.runtime_export.outputs.dir }}/runtime.tar
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove the local archive
+        if: always() && steps.runtime_export.outputs.dir != ''
+        env:
+          ARCHIVE_DIR: ${{ steps.runtime_export.outputs.dir }}
+        run: rm -f -- "$ARCHIVE_DIR/runtime.tar"
+      - name: Remove the local image
+        if: always()
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.id }}
+        run: docker image rm "$IMAGE_ID" >/dev/null 2>&1 || true
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: stage
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/publish-azure-runtime.yml
+    with:
+      artifact: ${{ needs.stage.outputs.artifact }}

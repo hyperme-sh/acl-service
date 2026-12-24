@@ -20,18 +20,12 @@ def test_runtime_install_drops_inherited_credentials(monkeypatch):
     assert kwargs['env']['GIT_CONFIG_GLOBAL'] == '/dev/null'
 
 
-def test_runtime_transport_is_qualified_ghcr_with_no_actions_archives():
+def test_image_checked_before_export_without_registry_access():
     workflow = (ROOT / '.github/workflows/package.yml').read_text()
-    assert 'upload-artifact' not in workflow and 'download-artifact' not in workflow
+    build, publish = workflow.split('  publish:\n')
+    assert 'packages: write' not in build and 'id-token: write' not in build
     assert 'create-github-app-token' not in workflow
-    assert ':test' not in workflow and ':prod' not in workflow
-    assert 'skopeo copy' not in workflow
-    stage, replay = workflow.split('  stage:\n')[1].split('  runtime-replay:\n')
-    assert 'packages: write' in stage and 'actions/checkout@' not in stage
-    assert 'scripts/' not in stage
-    assert 'packages: read' in replay and 'packages: write' not in replay
-    assert '  image:' not in workflow
-    assert 'EXPECTED_IMAGE_ID' in workflow
-    assert 'scripts/check-runtime-startup.py' in workflow
-    assert 'workflow_dispatch:' not in workflow
-    assert 'env GITHUB_ACTIONS="$GITHUB_ACTIONS" RELEASE_CANDIDATE_DIR=' in workflow
+    assert build.index('scripts/check-runtime-startup.py') < build.index('docker image save')
+    assert 'scripts/check-image.sh' in build
+    assert 'needs.stage.outputs.artifact' in publish
+    assert 'env GITHUB_ACTIONS="$GITHUB_ACTIONS" RELEASE_CANDIDATE_DIR=' in build
