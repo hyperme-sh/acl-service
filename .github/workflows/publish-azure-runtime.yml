@@ -44,6 +44,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ACR_NAME: ${{ vars.ACR_NAME }}
+          ACR_TENANT: ${{ vars.AZURE_TENANT_ID }}
         run: |
           set -euo pipefail
           : "${ACR_NAME:?}"
@@ -80,30 +81,53 @@ jobs:
           PY
           )
           printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          az acr login --name "$ACR_NAME" --expose-token --query accessToken -o tsv |
+          az account get-access-token --resource https://containerregistry.azure.net --query accessToken -o tsv |
+            tr -d '\r\n' | curl --disable -fsS --max-time 30 "https://$server/oauth2/exchange" \
+              --data grant_type=access_token --data-urlencode "tenant=${ACR_TENANT:?}" \
+              --data-urlencode "service=$server" --data-urlencode 'access_token@-' |
+            jq -er '.refresh_token | select(type == "string" and length > 0)' |
             skopeo login --username 00000000-0000-0000-0000-000000000000 --password-stdin "$server"
           digest() {
             skopeo inspect --raw "docker://$1" > "$work/raw" || return 1
             skopeo manifest-digest "$work/raw"
           }
-          # Resolve an interrupted attempt without replacing a published version.
-          immutable() {
-            local source=$1 target=$2
+          # Only a confirmed missing manifest permits a new write.
+          inspect_version() {
+            local target=$1 found
             if skopeo inspect --raw "docker://$target" > "$work/existing" 2>"$work/error"; then
-              [[ "$(jq -er '.config.digest' "$work/existing")" == "$image_id" ]]
-              return 0
+              found=$(jq -er '.config.digest' "$work/existing") || return 1
+              [[ "$found" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+              if [[ "$found" == "$image_id" ]]; then echo same; else echo occupied; fi
+            elif grep -Eiq 'manifest unknown|name unknown|MANIFEST_UNKNOWN|NAME_UNKNOWN' "$work/error"; then
+              echo missing
+            else
+              cat "$work/error" >&2
+              return 1
             fi
-            grep -Eiq 'manifest unknown|name unknown|MANIFEST_UNKNOWN|NAME_UNKNOWN' "$work/error" ||
-              { cat "$work/error" >&2; exit 1; }
-            skopeo copy --retry-times 3 "${@:3}" "$source" "docker://$target"
           }
           archive="docker-archive:$RUNNER_TEMP/image/runtime.tar"
           image_id="sha256:$(skopeo inspect --config --raw "$archive" | sha256sum | cut -d' ' -f1)"
           [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
-          immutable "$archive" "$ghcr:$version"
+          for ((attempt=0; ; attempt++)); do
+            ((attempt < 100)) || { echo 'Too many occupied patches' >&2; exit 1; }
+            gh_state=$(inspect_version "$ghcr:$version")
+            acr_state=$(inspect_version "$acr:$version")
+            if [[ "$gh_state" != occupied && "$acr_state" != occupied ]]; then break; fi
+            if grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
+              echo "Conflicting image for tagged commit $version" >&2
+              exit 1
+            fi
+            # A superseded run may have published only one registry before failing.
+            version="${version%.*}.$((${version##*.} + 1))"
+          done
+          if [[ "$gh_state" == missing ]]; then
+            skopeo copy --retry-times 3 "$archive" "docker://$ghcr:$version"
+          fi
           sha=$(digest "$ghcr:$version")
           [[ "$sha" =~ ^sha256:[0-9a-f]{64}$ ]]
-          immutable "docker://$ghcr@$sha" "$acr:$version" --preserve-digests
+          if [[ "$acr_state" == missing ]]; then
+            skopeo copy --retry-times 3 --preserve-digests "docker://$ghcr@$sha" "docker://$acr:$version"
+          fi
           [[ "$(digest "$acr:$version")" == "$sha" ]]
           if ! grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" --silent
@@ -113,4 +137,4 @@ jobs:
             skopeo copy --retry-times 3 --preserve-digests "docker://$ghcr@$sha" "docker://$repo:latest"
             [[ "$(digest "$repo:latest")" == "$sha" ]]
           done
-          echo "Verified $ghcr and $acr at $version and latest ($sha)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified $ghcr and $acr at $version and latest ($sha)" | tee -a "$GITHUB_STEP_SUMMARY"

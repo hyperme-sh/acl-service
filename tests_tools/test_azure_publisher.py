@@ -15,11 +15,12 @@ gh() {
   case "$*" in
     *heads/main*) echo "${HEAD_SHA:-$GITHUB_SHA}" ;;
     *per_page*) printf 'v0.2.9\told\nv0.2.10\t%s\nv9.9.9-hotfix.1\tother\n' "${TAG_SHA:-old}" ;;
-    *refs/tags/v0.2.11*) echo tagged >> "$LOG" ;;
+    *refs/tags/v0.2.1[12]*) echo tagged >> "$LOG" ;;
     *) exit 1 ;;
   esac
 }
 az() { echo fixture; }
+curl() { cat >/dev/null; echo '{"refresh_token":"fixture"}'; }
 skopeo() {
   local target="${!#}"
   case "$1" in
@@ -27,9 +28,9 @@ skopeo() {
     inspect)
       if [[ "$2" == --config ]]; then printf config; return; fi
       if [[ "${!#}" == *:v* && ! -f "$RUNNER_TEMP/${target//\//_}" ]]; then
-        if [[ "$LOOKUP" == missing || "$LOOKUP" == mismatch ]]; then echo "manifest unknown" >&2; return 1; fi
+        if [[ "$LOOKUP" == missing || "$LOOKUP" == mismatch || "$target" == *:v0.2.12 ]]; then echo "manifest unknown" >&2; return 1; fi
         if [[ "$LOOKUP" == denied ]]; then echo denied >&2; return 1; fi
-        echo '{"config":{"digest":"conflict"}}'; return
+        echo '{"config":{"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}'; return
       fi
       echo "${!#}" ;;
     copy)
@@ -52,7 +53,7 @@ class DualPublisher(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=directory, GITHUB_SHA="current",
                        GITHUB_REPOSITORY="hyperme-sh/acl-service", GITHUB_ACTOR="fixture",
                        ACR_NAME="fixtureacr", GH_TOKEN="fixture", LOG=str(log),
-                       GITHUB_STEP_SUMMARY=str(Path(directory, "summary")), LOOKUP="missing")
+                       GITHUB_STEP_SUMMARY=str(Path(directory, "summary")), LOOKUP="missing", ACR_TENANT="tenant")
             env.update(options)
             result = subprocess.run(["bash", "-c", FIXTURES + SCRIPT], env=env,
                                     text=True, capture_output=True, timeout=15)
@@ -76,7 +77,7 @@ class DualPublisher(unittest.TestCase):
 
     def test_stop_on_invalid_or_stale_inputs(self):
         for options in ({"ACR_NAME": ""}, {"ACR_NAME": "bad.host"}, {"ACR_NAME": "registry\n"},
-                        {"LOOKUP": "denied"}, {"LOOKUP": "conflict"}):
+                        {"LOOKUP": "denied"}, {"LOOKUP": "conflict", "TAG_SHA": "current"}):
             with self.subTest(options=options):
                 result, writes = self.run_job(**options)
                 self.assertNotEqual(result.returncode, 0)
@@ -84,6 +85,12 @@ class DualPublisher(unittest.TestCase):
         result, writes = self.run_job(HEAD_SHA="new")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(writes, [])
+
+    def test_occupied_untagged_patch_is_never_replaced(self):
+        result, writes = self.run_job(LOOKUP="conflict")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all(ref.endswith(":v0.2.12") for ref in writes[:2]))
+        self.assertEqual(writes[2], "tagged")
 
     def test_digest_mismatch_stops_before_git_tag_and_latest(self):
         result, writes = self.run_job(LOOKUP="mismatch")
