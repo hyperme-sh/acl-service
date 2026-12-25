@@ -8,8 +8,6 @@ import time
 
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.media_checkpoint import media_checkpoint_digest
-from acl_service.infrastructure.group_media_journal import GroupDocument, group_checkpoint_digest
-from acl_service.infrastructure.issuer_credentials import _accounts
 from acl_service.infrastructure.statement_bindings import _unique
 
 
@@ -149,6 +147,7 @@ class MediaTransaction:
             row = revision, nonce, raw
             digest = media_checkpoint_digest(self.scope["tenant"], selector["object"], *row)
         else:
+            from acl_service.infrastructure.group_media_journal import GroupDocument, group_checkpoint_digest
             row = GroupDocument(revision, nonce, raw)
             digest = group_checkpoint_digest(self.scope["tenant"], selector["predicate"], selector["setId"], row)
         _require(digest.hex() == result["checkpoint"])
@@ -163,6 +162,7 @@ class MediaTransaction:
         if key not in self.documents:
             result = self._request(kind + "/read", **selector)
             _require(all(result.get(k) == v for k, v in selector.items()))
+            from acl_service.infrastructure.issuer_credentials import _accounts
             accounts, floors = _accounts(result["accounts"])
             if self.accounts is not None:
                 _require(accounts == self.accounts and floors == self.floors)
@@ -189,8 +189,9 @@ class MediaTransaction:
             _require(self.index is not None and self.change is None and self.grant is None)
             self._request("media/catalog")
             return
-        if self.change:
-            kind, selector, raw = self.change
+        change = self.change
+        if change is not None:
+            kind, selector, raw = change
             extra = {"document": b64encode(raw).decode()}
             if self.grant is not None:
                 extra["allocation"] = self.grant
@@ -204,11 +205,11 @@ class MediaTransaction:
                                expectedCatalog=self.catalog_digest, expectedAllocation=held["allocation"])
         _require(all(result.get(k) == v for k, v in selector.items()))
         _require(result["allocation"] == (self.grant or held["allocation"]))
-        if not self.change:
+        if change is None:
             _require(result["checkpoint"] == held["checkpoint"] and result["revision"] == held["revision"])
         else:
             _digest(result["checkpoint"])
             before = held["row"]
             previous = None if before is None else (before[2] if kind == "media" else before.document)
-            increment = raw != previous and (kind == "groups" or before is not None)
+            increment = change[2] != previous and (kind == "groups" or before is not None)
             _require(type(result["revision"]) is int and result["revision"] == held["revision"] + int(increment))

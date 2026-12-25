@@ -91,7 +91,8 @@ def test_preserve_rotations_and_revocations_across_verified_appends(journal):
     delegation_fence = delegation.read(SCOPE, AT, Mock())['fence']
     assert fence != delegation_fence
     statement = dict(kind='object', record=dict(owner=OWNER))
-    assert source.append(SCOPE, AT, fence, [statement], Mock())
+    accepted = source.append(SCOPE, AT, fence, [statement], Mock())
+    assert accepted
     operation, change = journal.calls[-1]
     assert operation == 'statements/commit'
     assert change['floors'] == {OWNER: FLOOR} and change['expectedFloors'] == {}
@@ -100,7 +101,8 @@ def test_preserve_rotations_and_revocations_across_verified_appends(journal):
     new = dict(kind='delegation', record=dict(principal=OWNER))
     with pytest.raises(HistoryConflict):
         delegation.append(SCOPE, AT, fence, [new], Mock())
-    assert delegation.append(SCOPE, AT, delegation_fence, [new], Mock())
+    accepted = delegation.append(SCOPE, AT, delegation_fence, [new], Mock())
+    assert accepted
     saved = json.loads(base64.b64decode(journal.calls[-1][1]['document']))
     assert saved['delegationRows'] == [REVOKED, new] and saved['rows'] == [ROTATION]
 

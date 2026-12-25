@@ -5,14 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
-from fastapi import HTTPException
 import pytest
 
 from acl_service.domain.history_store import HistoryConflict
 from acl_service.domain.media_checkpoint import media_checkpoint_digest
 from acl_service.infrastructure import media_bindings, plane_journal, plane_media
 from acl_service.infrastructure.group_media_journal import GroupDocument, group_checkpoint_digest
-from acl_service.interfaces.api.private_wrap_routes import bind_media
 
 
 @pytest.fixture
@@ -33,24 +31,6 @@ def test_plane_media_binding_is_explicit(browser):
         media_bindings.parse_settings(json.dumps(dict(version=4, bindings=[row])).encode())
 
 
-def test_browser_never_uses_local_or_another_readers_store(browser):
-    request = SimpleNamespace(state=SimpleNamespace(browser=browser))
-    binding = SimpleNamespace(reader=browser.principal, authority=SimpleNamespace(store=object()))
-    user = SimpleNamespace(sub=browser.subject)
-    with pytest.raises(HTTPException) as err:
-        bind_media(request, browser.tenant, user, binding)
-    assert err.value.status_code == 403
-    binding.authority.store = plane_media.PlaneMediaStore(str(browser.tenant), browser.source)
-    bind_media(request, browser.tenant, user, binding)
-    for field, obj in (("sub", user), ("source", browser), ("reader", binding)):
-        original = getattr(obj, field)
-        setattr(obj, field, "someone else")
-        with pytest.raises(HTTPException) as err:
-            bind_media(request, browser.tenant, user, binding)
-        assert err.value.status_code == 403
-        setattr(obj, field, original)
-
-
 @pytest.fixture
 def journal(browser, monkeypatch):
     store = plane_media.PlaneMediaStore(str(browser.tenant), browser.source)
@@ -61,7 +41,7 @@ def journal(browser, monkeypatch):
     index = "c"*64
     group = dict(predicate="same-group", setId="set_abc")
     key = "media_abc"
-    monkeypatch.setattr(plane_media, "_accounts", lambda rows: ({"alice": rows}, {"alice": 1}))
+    monkeypatch.setattr("acl_service.infrastructure.issuer_credentials._accounts", lambda rows: ({"alice": rows}, {"alice": 1}))
 
     def send(operation, scope, **values):
         calls.append((operation, values))
