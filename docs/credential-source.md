@@ -52,3 +52,5 @@ refuses the whole lookup instead of claiming a truncated page is complete.
 Pure adapter units substitute storage and the native boundary. Native signed-link,
 HTTP, and PostgreSQL contracts run in CI only. Deployment/configuration and browser
 acceptance are separate from implementing this source contract.
+
+For a claims-only issuer binding see [issuer credentials](features/issuer-credentials.md).

@@ -17,7 +17,7 @@ function requireResult(result) {
   return result.value;
 }
 
-async function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
+async function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, credentialClaims, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
   if (retireDelegations) return JSON.stringify(retireDelegationRows(retireDelegations.rows, retireDelegations.principals));
   if (testSignup === true) {
     const binding = requireResult(verifyGenesisEpubRequest(genesis, principal, genesis.issuedAt, trust.policy));
@@ -101,7 +101,7 @@ async function verify({principal, trust, now, genesis, entries, record, grant, s
   }
   if (contactDocumentInput) return JSON.stringify(contactDocument(accounts, contextFor, now, contactDocumentInput));
   if (rotationRequest) return JSON.stringify(walletRotationWitness(accounts, contextFor, now, principal, rotationRequest));
-  if (credentialLookup) return JSON.stringify(credentialGraph(accounts, contextFor, now, credentialLookup));
+  if (credentialLookup) return JSON.stringify(credentialGraph(accounts, contextFor, now, credentialLookup, credentialClaims === true));
   if (graph) return JSON.stringify(statementGraph(accounts, contextFor, now, graph));
   if (agentGraph) return JSON.stringify(delegationGraph(accounts, contextFor, now, agentGraph));
   const groupRequest = [
