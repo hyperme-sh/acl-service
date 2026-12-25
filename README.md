@@ -1655,3 +1655,5 @@ The verified keyring adapter uses the Plane HTTPS origin in
 The adapter accepts up to 8 MiB of ciphertext per store. On conflict or an
 ambiguous response, read the state and verify again before signing a new write.
 The historical database adapter is retained only as a test fixture.
+
+See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.
