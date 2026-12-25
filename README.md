@@ -1657,5 +1657,9 @@ The verified keyring adapter uses the Plane HTTPS origin in
 The adapter accepts up to 8 MiB of ciphertext per store. On conflict or an
 ambiguous response, read the state and verify again before signing a new write.
 The historical database adapter is retained only as a test fixture.
+Signed keyring reads and operations run without the ACL request database
+session. They require a single tenant header matching the authenticated tenant
+and a writer bound to that tenant and subject. Other tenant routes retain
+their existing session handling.
 
 See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.
