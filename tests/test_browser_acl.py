@@ -113,7 +113,8 @@ async def test_contact_confirm_refuses_stale_read(web):
 def test_journal_checks_selector_and_never_retries_conflicts(monkeypatch):
     context = dict(tenant=str(TENANT), source='domain', evaluatedAt=100)
     monkeypatch.setenv('PLANE_ACL_JOURNAL_TOKEN', 'unit')
-    monkeypatch.setenv('HYPERMESH_PLANE_URL', 'https://plane.example')
+    monkeypatch.setenv('HYPERMESH_PLANE_URL', 'http://plane:8000')
+    monkeypatch.setenv('PLANE_ACL_JOURNAL_ORIGIN', 'https://plane.example')
     reply = dict(context, version=1, authorityDigest=DIGEST, scope='forum')
     send = Mock(side_effect=[httpx.Response(200, json=reply),
                              httpx.Response(200, json=dict(reply, scope='foreign')), httpx.Response(409)])
@@ -125,3 +126,17 @@ def test_journal_checks_selector_and_never_retries_conflicts(monkeypatch):
     with pytest.raises(HistoryConflict):
         plane_journal.request('statements/commit', context, scope='forum')
     assert send.call_count == 3
+
+    assert send.call_args.args[0].url.host == 'plane.example'
+
+
+@pytest.mark.parametrize('origin', ['', 'http://plane:8000', 'https://plane.example/other'])
+def test_invalid_private_origin_never_falls_back(monkeypatch, origin):
+    monkeypatch.setenv('HYPERMESH_PLANE_URL', 'https://plane.example')
+    monkeypatch.setenv('PLANE_ACL_JOURNAL_ORIGIN', origin)
+    monkeypatch.setenv('PLANE_ACL_JOURNAL_TOKEN', 'unit')
+    client = Mock()
+    monkeypatch.setattr(httpx, 'Client', client)
+    with pytest.raises(RuntimeError):
+        plane_journal.request('media/catalog', dict(tenant=str(TENANT), source='domain', evaluatedAt=100))
+    client.assert_not_called()

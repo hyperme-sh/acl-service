@@ -13,6 +13,9 @@ Set `S3RCH_ACL_ISSUER_SUBJECT` to the existing private
 credential again on each request and requires both SEA keys to match.
 Set `PLANE_ACL_JOURNAL_TOKEN` separately for the private HTTPS
 [Plane journals](https://github.com/hyperme-sh/plane/pull/63).
+Set `PLANE_ACL_JOURNAL_ORIGIN` to a private HTTPS origin when the general
+Plane URL is HTTP or serves a different listener. An invalid override fails
+closed. Without the override, the general origin must use HTTPS.
 A missing binding, changed authority or expired evaluation fails closed.
 Keep signing and recovery keys on the client.
 

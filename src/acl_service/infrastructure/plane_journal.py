@@ -17,7 +17,10 @@ _SELECTORS = {
 
 
 def _post(operation, body):
-    url = httpx.URL(os.getenv('HYPERMESH_PLANE_URL') or os.getenv('PLANE_SERVICE_URL') or '')
+    origin = os.getenv('PLANE_ACL_JOURNAL_ORIGIN')
+    if origin is None:
+        origin = os.getenv('HYPERMESH_PLANE_URL') or os.getenv('PLANE_SERVICE_URL') or ''
+    url = httpx.URL(origin)
     token = os.getenv('PLANE_ACL_JOURNAL_TOKEN', '').strip()
     if (not token or url.scheme != 'https' or not url.host or url.path != '/'
             or url.userinfo or url.query or url.fragment):
