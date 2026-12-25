@@ -87,6 +87,9 @@ class IssuerCredentials:
         return result
 
     def read(self, credential, at, cancel):
+        return self.read_bound(credential, at, cancel)[0]
+
+    def read_bound(self, credential, at, cancel):
         if type(at) is not int or at != int(time.time()):
             raise HistoryConflict('credential request expired')
         policy = self.policy_at(at)
@@ -109,7 +112,7 @@ class IssuerCredentials:
         _require(isinstance(claims['principal'], str) and claims['principal'] in accounts)
         _require(isinstance(claims['currentKey'], str) and _KEY.fullmatch(claims['currentKey']))
         guard()
-        self._request('observe', scope, authorityDigest=result['authorityDigest'], heads=heads)
+        observed = self._request('observe', scope, authorityDigest=result['authorityDigest'], heads=heads)
         guard()
         return dict(version=1, **scope, credential=credential,
-                    principal=claims['principal'], currentKey=claims['currentKey'])
+                    principal=claims['principal'], currentKey=claims['currentKey']), observed['authorityDigest'], policy

@@ -48,10 +48,17 @@ async def contact_operation(operation: str, request: Request,
     tenant: UUID = Depends(require_matched_tenant), user: AuthMeResponse = Depends(get_current_user)):
     if operation not in ('read','write','config'):
         raise HTTPException(404,'Unknown contact operation')
-    bindings = request.app.state.contact_bindings
-    if bindings is None:
-        raise HTTPException(503,'Contact source unavailable')
-    binding = bindings.get((tenant,user.sub))
+    browser = getattr(request.state, 'browser', None)
+    if browser is not None:
+        from acl_service.infrastructure.browser_contacts import PlaneContacts
+        if browser.tenant != tenant or browser.subject != user.sub:
+            raise HTTPException(403, 'Contact source refused')
+        binding = ContactBinding(browser.principal, PlaneContacts(browser))
+    else:
+        bindings = request.app.state.contact_bindings
+        if bindings is None:
+            raise HTTPException(503,'Contact source unavailable')
+        binding = bindings.get((tenant,user.sub))
     if binding is None:
         raise HTTPException(403,'Contact source refused')
     run = current_binding()
@@ -137,6 +144,7 @@ async def contact_operation(operation: str, request: Request,
             return JSONResponse(result,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     except AdmissionRejected as exc:raise HTTPException(403,'Contact source refused') from exc
     except HistoryConflict as exc:raise HTTPException(409,'Contact state changed') from exc
+    except RuntimeError as exc:raise HTTPException(503,'Contact source unavailable') from exc
     except TimeoutError as exc:raise HTTPException(503,'Contact source timed out') from exc
     finally:
         stopped.set()

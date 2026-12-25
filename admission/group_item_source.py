@@ -18,12 +18,11 @@ class GroupItemSource:
             raise AdmissionRejected('invalid group item reader catalog')
         entries=[]
         with self.store._transaction(write=False,before_commit=guard) as db:
-            candidates='freshness.media_active' if getattr(self.store,'active_media_index',False) else '(SELECT object FROM media_sources UNION SELECT object FROM freshness.media_checkpoints) AS candidates'
-            rows=db.execute(f'SELECT object FROM {candidates} ORDER BY object LIMIT 65').fetchall()
+            rows=self.media._catalog_rows(db)
             if len(rows)>64:raise AdmissionRejected('media catalog capacity')
             for (object,) in rows:
                 guard()
-                row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+                row=self.media._media_row(db, object)
                 if row is None:raise AdmissionRejected('media source unavailable')
                 self.media._checkpoint(db,object,row);doc=json.loads(row[2])
                 if 'deletion' in doc:continue
@@ -375,7 +374,7 @@ class GroupItemSource:
     def _read_permit(self,db,tenant,reader,object,predicate,set_id,at,expires=None,key_expires=None):
         from group_item_grants import grant_key
         from acl_service.domain.group_item_delivery import GroupItemReadPermit
-        from acl_service.infrastructure.authority_checkpoint import authority_digest
+        from acl_service.infrastructure.plane_media import authority_digest
         import re
         key,selected,claims,ids,row,doc,group,_=self._read_context(db,tenant,reader,object,predicate,set_id,at,key_expires)
         owner_pub=ids['bindings'][ids['owner']]['pub']
@@ -514,7 +513,7 @@ class GroupItemSource:
 
     def _write_permit(self,db,tenant,owner,object,predicate,set_id,reader,digest,at,expires=None):
         from acl_service.domain.group_item_delivery import GroupItemWritePermit
-        from acl_service.infrastructure.authority_checkpoint import authority_digest
+        from acl_service.infrastructure.plane_media import authority_digest
         expected,key,ids,row,doc,_,limit=self._publication_context(db,tenant,owner,object,predicate,set_id,reader,at,expires)
         if expires is None and key.expires_at!=limit:
             expected,key,ids,row,doc,_,limit=self._publication_context(db,tenant,owner,object,predicate,set_id,reader,at,limit)

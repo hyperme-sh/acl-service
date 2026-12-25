@@ -1,5 +1,7 @@
 # acl-service
 
+See [s3r.ch browser access](docs/features/browser-access.md) for tenant and issuer configuration.
+
 ## Network genesis and recovery
 
 The ACL owner migration installs the enrolled history tables in the existing ACL

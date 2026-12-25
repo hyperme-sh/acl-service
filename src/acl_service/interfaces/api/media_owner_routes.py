@@ -12,7 +12,7 @@ from acl_service.deps import get_current_user, require_matched_tenant
 from acl_service.nightly import check_media_scope
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.private_wrap_publication import publish_private_wrap, WrapPublicationRejected
-from acl_service.interfaces.api.private_wrap_routes import PRIVATE, capacity, refused
+from acl_service.interfaces.api.private_wrap_routes import bind_media, PRIVATE, capacity, refused
 from acl_service.interfaces.api.signed_store_routes import _unique_fields, _invalid_constant
 
 router = APIRouter(prefix='/acl/sociacl/media/owner', tags=['SociACL'])
@@ -29,6 +29,7 @@ async def owner_operation(action: str, request: Request,
     if bindings is None:
         raise refused(503, 'Private media source unavailable')
     binding = bindings.get((tenant, user.sub))
+    bind_media(request, tenant, user, binding)
     if (binding is None or binding.tenant != str(tenant)
             or binding.store.tenant != str(tenant) or 'acl:media:write' not in user.scopes):
         raise refused(403, 'Private media access refused')
@@ -187,5 +188,5 @@ async def owner_operation(action: str, request: Request,
         raise refused(403, 'Private media access refused') from None
     except WrapPublicationRejected:
         raise refused(403, 'Private media publication refused') from None
-    except TimeoutError:
+    except (TimeoutError, RuntimeError):
         raise refused(503, 'Private media source unavailable') from None

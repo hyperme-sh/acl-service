@@ -3,7 +3,7 @@ import asyncio
 import json
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Protocol
 from uuid import UUID
 
@@ -101,9 +101,20 @@ def _floor_request(body, *, advance, batch):
 
 
 async def graph_operation(scope, operation, request, tenant, user, *, namespace, permission_prefix):
-    bindings = getattr(request.app.state, namespace + "_bindings")
-    if bindings is None: raise HTTPException(503, "Statement source unavailable")
-    binding = bindings.get((tenant, user.sub, scope))
+    browser = getattr(request.state, "browser", None)
+    if browser is not None:
+        from acl_service.infrastructure import browser_graph
+        if browser.tenant != tenant or browser.subject != user.sub or operation not in ("snapshot", "append"):
+            raise HTTPException(403, "Statement source refused")
+        binding = await asyncio.to_thread(browser_graph.binding, browser, scope)
+        if namespace == "delegation":
+            if binding.delegation_source is None:
+                raise HTTPException(403, "Delegation source refused")
+            binding = replace(binding, source=binding.delegation_source, owner_chain_snapshot=False)
+    else:
+        bindings = getattr(request.app.state, namespace + "_bindings")
+        if bindings is None: raise HTTPException(503, "Statement source unavailable")
+        binding = bindings.get((tenant, user.sub, scope))
     if binding is None or binding.scope != scope or binding.source.tenant != str(tenant):
         raise HTTPException(403, "No statement source binding")
     if not binding.source.production_ready: raise HTTPException(503, "Statement source unavailable")
@@ -250,6 +261,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
         if not (floor_operation or owner_resolution):
             raise
         raise HTTPException(503, "Owner-chain floor unavailable") from exc
+    except RuntimeError as exc: raise HTTPException(503, "Statement source unavailable") from exc
     except TimeoutError as exc: raise HTTPException(503, "Statement source timed out") from exc
     finally:
         stopped.set()

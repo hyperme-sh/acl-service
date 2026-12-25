@@ -14,7 +14,9 @@ class GroupSource:
         from acl_service.infrastructure.group_media_journal import GroupMediaJournal
         self.media = media
         self.store = media.store
-        self.journal = GroupMediaJournal(self.store, transaction=transaction)
+        from acl_service.infrastructure.plane_media import PlaneMediaStore
+        self.journal = (self.store if isinstance(self.store, PlaneMediaStore)
+                        else GroupMediaJournal(self.store, transaction=transaction))
 
     def _cohort(self, db, policy, at, predicate, set_id, rows):
         accounts = self.media._accounts(db)

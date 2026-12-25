@@ -5,7 +5,7 @@ import re
 from statement_source import encoded
 from acl_service.domain.group_owner_wrap import GroupOwnerWrapPermit
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
-from acl_service.infrastructure.authority_checkpoint import authority_digest
+from acl_service.infrastructure.plane_media import authority_digest
 
 
 class GroupOwnerWrapSource:

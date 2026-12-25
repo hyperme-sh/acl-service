@@ -1,7 +1,7 @@
 """Owner admission around native device-transfer reads and their worker guards."""
 import json
 import os
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from jwt import InvalidTokenError
 from auth_service.deps import bearer_access_token, get_access_token_claims
 from controlplane_identity.nightly import current_binding, require_original_run, require
@@ -18,13 +18,18 @@ CONTACT_PATHS = {('POST', '/api/v1/acl/sociacl/contacts/' + action) for action i
 CONTROL = '/api/v1/acl/internal/nightly-run'
 
 
-async def verified_claims(token=Depends(bearer_access_token)):
+async def verified_claims(token=Depends(bearer_access_token), request: Request = None):
     from auth_service import deps as native_auth
     claims = await native_auth.get_access_token_claims(token)
     try:
         require_original_run(claims)
     except (ValueError, InvalidTokenError):
         raise HTTPException(403, 'Transfer authority refused') from None
+    if claims.get('azp') == 's3rch-web':
+        if request is None or current_binding() is not None:
+            raise HTTPException(403, 'Browser authority refused')
+        from acl_service.browser import bind
+        return await bind(request, claims)
     return claims
 
 

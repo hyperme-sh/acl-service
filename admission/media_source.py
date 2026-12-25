@@ -17,7 +17,7 @@ from history_admission import HistoryAdmission, _record, _peer_inputs
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.private_wrap_delivery import WrapReadPermit
 from acl_service.domain.private_wrap_publication import WrapWritePermit
-from acl_service.infrastructure.authority_checkpoint import authority_digest
+from acl_service.infrastructure.plane_media import authority_digest, MediaTransaction, PlaneMediaStore
 from acl_service.domain.media_checkpoint import media_checkpoint_digest
 from acl_service.infrastructure.epoch_verifier import (
     PrivateGrantVerifier, EpochStatusVerifier, EpochManifestVerifier,
@@ -43,6 +43,10 @@ class MediaSource:
                                  SettledEpochVerifier(), EpochHistoryVerifier())
         self.production_ready = identities is None and native is None
         self.slots = asyncio.Semaphore(1)
+        if isinstance(store, PlaneMediaStore):
+            if store.tenant != tenant:
+                raise AdmissionRejected("Plane media tenant mismatch")
+            return
         if getattr(store, 'provisioned_media', False):
             with store._transaction(write=False) as db:
                 if store.tenant != tenant or db.execute('SELECT tenant FROM statement_tenant WHERE id=1').fetchone() != (tenant,):
@@ -62,11 +66,23 @@ class MediaSource:
             db.execute('CREATE TABLE IF NOT EXISTS freshness.media_allocations (allocation TEXT PRIMARY KEY, object TEXT UNIQUE NOT NULL, digest BLOB NOT NULL)')
 
     _guard=StatementSource._guard
-    _accounts=StatementSource._accounts
+    def _accounts(self, db):
+        if isinstance(db, MediaTransaction):
+            if not db.accounts:
+                raise AdmissionRejected("Missing media history")
+            return db.accounts
+        return StatementSource._accounts(self, db)
+
     _digest=staticmethod(StatementSource._digest)
-    _fence=StatementSource._fence
+    def _fence(self, db, scope, row, at):
+        return StatementSource._fence(self, db, scope, row, at, verified_authority=authority_digest(db))
+
 
     def _identities(self, db, object, doc, at, record=None):
+        if isinstance(db, MediaTransaction):
+            db.media(object)
+            if doc.get("policy") != db.browser.trust:
+                raise AdmissionRejected("Media policy mismatch")
         accounts = self._accounts(db)
         principal = next(iter(accounts)); account = accounts[principal]
         runner = HistoryAdmission(self.store, grant_for=lambda _:None,
@@ -400,7 +416,32 @@ class MediaSource:
             self._save(db,object,held,doc)
         return True
 
+    @staticmethod
+    def _media_row(db, object):
+        if isinstance(db, MediaTransaction):
+            return db.media(object)
+        return db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+
+    def _catalog_rows(self, db):
+        if isinstance(db, MediaTransaction):
+            return db.candidates()
+        candidates='freshness.media_active' if getattr(self.store,'active_media_index',False) else '(SELECT object FROM media_sources UNION SELECT object FROM freshness.media_checkpoints) AS candidates'
+        return db.execute(f'SELECT object FROM {candidates} ORDER BY object LIMIT 65').fetchall()
+
+    @staticmethod
+    def _held_allocation(db, object):
+        if isinstance(db, MediaTransaction):
+            grant = db.allocation(object)
+            return grant, grant
+        held=db.execute('SELECT allocation,digest FROM media_allocations WHERE object=?',(object,)).fetchone()
+        anchor=db.execute('SELECT allocation,digest FROM freshness.media_allocations WHERE object=?',(object,)).fetchone()
+        return held, anchor
+
     def _checkpoint(self, db, object, row, *, write=False):
+        if isinstance(db, MediaTransaction):
+            if write or db.media(object) != row:
+                raise HistoryConflict("Media checkpoint mismatch")
+            return
         digest = media_checkpoint_digest(self.tenant,object,*row)
         if write:
             db.execute('INSERT INTO freshness.media_checkpoints VALUES(?,?) ON CONFLICT(object) DO UPDATE SET digest=excluded.digest',(object,digest))
@@ -417,14 +458,17 @@ class MediaSource:
             db.execute('INSERT INTO freshness.media_active VALUES(?)',(object,))
 
     def _load(self, db, object, at, *, catalog=False):
-        row = db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+        row = self._media_row(db, object)
         if row is None: raise AdmissionRejected('media source unavailable')
         self._checkpoint(db,object,row)
         doc = json.loads(row[2])
         if 'deletion' in doc:
             if catalog: return row,doc  # Only to skip a checkpoint-verified tombstone.
             raise AdmissionRejected('media object deleted')
-        if getattr(self.store,'active_media_index',False) and db.execute('SELECT 1 FROM freshness.media_active WHERE object=?',(object,)).fetchone() is None:
+        if isinstance(db, MediaTransaction):
+            if db.read("media", object=object)["active"] is not True:
+                raise HistoryConflict("Inactive media document")
+        elif getattr(self.store,'active_media_index',False) and db.execute('SELECT 1 FROM freshness.media_active WHERE object=?',(object,)).fetchone() is None:
             raise HistoryConflict('media active checkpoint missing')
         if at >= doc['policyUntil']: raise AdmissionRejected('media policy expired')
         return row,doc
@@ -491,11 +535,16 @@ class MediaSource:
             if doc['objectVersion']>9007199254740991-pending-version_reserve(doc):
                 raise AdmissionRejected('group grant withdrawal version capacity')
         if len(raw)+reserve>6*1024*1024: raise AdmissionRejected('media capacity')
+        if isinstance(db, MediaTransaction):
+            db.stage("media", {"object": object}, raw)
+            return
         updated=(row[0]+1,row[1],raw)
         db.execute('UPDATE media_sources SET revision=?,nonce=?,document=? WHERE object=?',(*updated,object))
         self._checkpoint(db,object,updated,write=True)
 
     def provision(self, object, policy, policy_until, *, exclusive_grant):
+        if isinstance(self.store, PlaneMediaStore):
+            raise AdmissionRejected("Use the signed Plane allocation flow")
         at=int(self.clock())
         def guard():
             self._guard(at,lambda:None)
@@ -602,6 +651,18 @@ class MediaSource:
             identities=self._identities(db,object,doc,at,record)
             if identities['owner'] != writer:
                 raise AdmissionRejected('allocation owner mismatch')
+            if isinstance(db, MediaTransaction):
+                if db.media(object) is not None:
+                    if db.allocation(object) != (allocation, digest):
+                        raise HistoryConflict("Allocation already consumed")
+                    self._load(db, object, at)
+                    return False
+                raw = encoded(doc)
+                if len(raw) > 65536:
+                    raise AdmissionRejected("Media policy capacity")
+                db.grant = dict(id=allocation, digest=digest.hex())
+                db.stage("media", {"object": object}, raw)
+                return True
             held=db.execute('SELECT object,digest FROM media_allocations WHERE allocation=?',(allocation,)).fetchone()
             anchor=db.execute('SELECT object,digest FROM freshness.media_allocations WHERE allocation=?',(allocation,)).fetchone()
             if held is not None or anchor is not None:
@@ -830,7 +891,7 @@ class MediaSource:
             if not authorize(self.tenant,object,policy,policy_until): raise AdmissionRejected('media policy authorization required')
         guard()
         with self.store._transaction(write=True,before_commit=guard) as db:
-            row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+            row=self._media_row(db, object)
             if row is None or row[0]!=expected_revision: raise HistoryConflict('media policy changed')
             self._checkpoint(db,object,row); doc=json.loads(row[2])
             if 'deletion' in doc: raise AdmissionRejected('media object deleted')
@@ -864,7 +925,7 @@ class MediaSource:
             raise AdmissionRejected('invalid media deletion')
         proof=json.loads(encoded(proof));proof_digest=hashlib.sha256(encoded(proof)).hexdigest()
         with self.store._transaction(write=True,before_commit=lambda:self._guard(now,cancel)) as db:
-            row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+            row=self._media_row(db, object)
             if row is None: raise AdmissionRejected('media source unavailable')
             self._checkpoint(db,object,row);doc=json.loads(row[2])
             deleted=doc.get('deletion')
@@ -902,14 +963,13 @@ class MediaSource:
         guard()
         if tenant!=self.tenant: raise AdmissionRejected('wrong media tenant')
         with self.store._transaction(write=False,before_commit=guard) as db:
-            row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+            row=self._media_row(db, object)
             if row is None: raise AdmissionRejected('media source unavailable')
             self._checkpoint(db,object,row);doc=json.loads(row[2])
             deleted=doc.get('deletion')
             if not deleted or deleted['owner']!=writer:
                 raise AdmissionRejected('accepted owner deletion required')
-            held=db.execute('SELECT allocation,digest FROM media_allocations WHERE object=?',(object,)).fetchone()
-            anchor=db.execute('SELECT allocation,digest FROM freshness.media_allocations WHERE object=?',(object,)).fetchone()
+            held, anchor = self._held_allocation(db, object)
             if held is None or held!=anchor:
                 raise HistoryConflict('retirement allocation checkpoint mismatch')
             request=sign_request({'tenant':tenant,'object':object,'owner':writer,
@@ -924,20 +984,19 @@ class MediaSource:
         guard()
         if tenant!=self.tenant: raise AdmissionRejected('wrong media tenant')
         with self.store._transaction(write=True,before_commit=guard) as db:
-            row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+            row=self._media_row(db, object)
             if row is None: raise AdmissionRejected('media source unavailable')
             self._checkpoint(db,object,row);doc=json.loads(row[2])
             deleted=doc.get('deletion')
             if not deleted or deleted['owner']!=writer or deleted['command']!=command:
                 raise AdmissionRejected('accepted owner deletion required')
-            held=db.execute('SELECT allocation,digest FROM media_allocations WHERE object=?',(object,)).fetchone()
-            anchor=db.execute('SELECT allocation,digest FROM freshness.media_allocations WHERE object=?',(object,)).fetchone()
+            held, anchor = self._held_allocation(db, object)
             if held is None or held!=anchor:
                 raise HistoryConflict('retirement allocation checkpoint mismatch')
             if deleted.get('cleanupComplete') is True: return False
             deleted['cleanupComplete']=True
             self._save(db,object,row,doc)
-            if getattr(self.store,'active_media_index',False):
+            if not isinstance(db, MediaTransaction) and getattr(self.store,'active_media_index',False):
                 if db.execute('DELETE FROM freshness.media_active WHERE object=?',(object,)).rowcount!=1:
                     raise HistoryConflict('media active checkpoint missing')
             return True
@@ -1027,13 +1086,12 @@ class MediaSource:
             raise AdmissionRejected('invalid media reader catalog')
         objects=[]
         with self.store._transaction(write=False,before_commit=guard) as db:
-            candidates='freshness.media_active' if getattr(self.store,'active_media_index',False) else '(SELECT object FROM media_sources UNION SELECT object FROM freshness.media_checkpoints) AS candidates'
-            rows=db.execute(f'SELECT object FROM {candidates} ORDER BY object LIMIT 65').fetchall()
+            rows=self._catalog_rows(db)
             if len(rows)>64:raise AdmissionRejected('media catalog capacity')
             for (object,) in rows:
                 guard()
                 # Corrupt or missing primary data cannot silently disappear.
-                row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+                row=self._media_row(db, object)
                 if row is None:raise AdmissionRejected('media source unavailable')
                 self._checkpoint(db,object,row)
                 doc=json.loads(row[2])
@@ -1114,8 +1172,7 @@ class MediaSource:
         record=json.loads(encoded(record))
         with self.store._transaction(write=False,before_commit=guard) as db:
             _,doc=self._load(db,object,at)
-            held=db.execute('SELECT allocation,digest FROM media_allocations WHERE object=?',(object,)).fetchone()
-            anchor=db.execute('SELECT allocation,digest FROM freshness.media_allocations WHERE object=?',(object,)).fetchone()
+            held, anchor = self._held_allocation(db, object)
             if held is None or held!=anchor:
                 raise HistoryConflict('media allocation checkpoint mismatch')
             identities=self._identities(db,object,doc,at,record)
@@ -1294,13 +1351,16 @@ class MediaSource:
             # ID still needs current native owner verification. Other owners do
             # not affect page positions or nextPage. Retained checkpoint IDs
             # prevent a primary rollback from silently removing candidates.
-            candidates='freshness.media_active' if getattr(self.store,'active_media_index',False) else '(SELECT object FROM media_sources UNION SELECT object FROM freshness.media_checkpoints) AS candidates'
-            rows = db.execute(f'SELECT object FROM {candidates} WHERE substr(object,1,?)=? ORDER BY object LIMIT 4 OFFSET ?',
-                              (len(prefix),prefix,page*4)).fetchall()
+            if isinstance(db, MediaTransaction):
+                rows = db.candidates(prefix, page)
+            else:
+                candidates='freshness.media_active' if getattr(self.store,'active_media_index',False) else '(SELECT object FROM media_sources UNION SELECT object FROM freshness.media_checkpoints) AS candidates'
+                rows = db.execute(f'SELECT object FROM {candidates} WHERE substr(object,1,?)=? ORDER BY object LIMIT 4 OFFSET ?',
+                                  (len(prefix),prefix,page*4)).fetchall()
             for (object,) in rows:
                 self._guard(at,cancel)
                 if cleanup:
-                    row=db.execute('SELECT revision,nonce,document FROM media_sources WHERE object=?',(object,)).fetchone()
+                    row=self._media_row(db, object)
                     if row is None: raise AdmissionRejected('media source unavailable')
                     self._checkpoint(db,object,row);doc=json.loads(row[2])
                     deleted=doc.get('deletion')

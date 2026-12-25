@@ -35,7 +35,7 @@ def policy_reader(path):
 
 
 def _load_admission():
-    for name in ('history_admission', 'statement_source', 'credential_source'):
+    for name in ('history_admission', 'statement_source', 'credential_source', 'contact_source', 'delegation_source'):
         path = Path('/opt/acl-admission') / (name + '.py')
         if name in sys.modules:
             if Path(sys.modules[name].__file__) != path:

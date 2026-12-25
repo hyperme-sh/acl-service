@@ -15,7 +15,7 @@ def load_group_wrap_bindings(environ=None,*,allocation_bindings=None,source_fact
     try:
         with _private_file(_path(configured)) as stream:raw=stream.read(65537)
         value=json.loads(raw,object_pairs_hook=_unique)
-        if type(value) is not dict or type(value.get('version')) is not int or value['version']!=2:raise ValueError()
+        if type(value) is not dict or type(value.get('version')) is not int or value['version'] not in (2,4):raise ValueError()
         settings=_prepare_settings(parse_settings(raw))
         allocated={}
         for binding in (allocation_bindings or {}).values():
