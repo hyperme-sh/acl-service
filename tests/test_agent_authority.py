@@ -1,0 +1,92 @@
+"""Service-only Plane agent lookup contract."""
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+from auth_service.deps import get_access_token_claims
+from fastapi import FastAPI
+import httpx
+import pytest
+
+from acl_service.deps import get_current_user, require_matched_tenant
+from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
+from acl_service.infrastructure import agent_authority as authority
+from acl_service.interfaces.api.agent_authority_routes import router
+
+FORUM = "forum_p_" + "a"*192 + "_" + "b"*32
+SELECTOR = dict(forum=FORUM, delegationId="c"*64)
+AUDIENCE = "https://s3r.ch"
+GRANT = dict(agent="agent", principal="owner", expiresAt=180, scopes=["forum:read"])
+
+
+@pytest.fixture
+def domain(monkeypatch):
+    tenant = uuid4()
+    issuer = Mock(spec=authority.IssuerCredentials, tenant=str(tenant), source=str(uuid4()))
+    issuer.policy_at = Mock(return_value={"trust": {"policy": {}}})
+    bindings = {(tenant, "issuer"): SimpleNamespace(source=issuer)}
+    for name, value in dict(S3RCH_AGENT_ACL_SUBJECT="service", S3RCH_AGENT_AUDIENCE=AUDIENCE,
+                            S3RCH_AGENT_FORUM_SCOPE="agents", S3RCH_AGENT_PARENT_FORUM=FORUM,
+                            S3RCH_ACL_ISSUER_SUBJECT="issuer", S3RCH_SPANOPTICON_TENANT_ID=str(tenant)).items():
+        monkeypatch.setenv(name, value)
+    config = authority.binding(bindings, tenant, "service")
+    return SimpleNamespace(config=config, bindings=bindings, tenant=tenant)
+
+
+def test_lookup_confirms_only_current_authority(monkeypatch, domain):
+    monkeypatch.setattr(authority, "time", SimpleNamespace(time=lambda: 123))
+    row = dict(revision=1, checkpoint="f"*64, authorityDigest="d"*64, accounts=[], floors={})
+    advanced = {"owner": {"headSeq": 1}}
+    saved = row | {"floors": advanced}
+    call = Mock(side_effect=[row, saved])
+    monkeypatch.setattr(authority.plane_journal, "request", call)
+    monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}}, None, None))
+    monkeypatch.setattr(authority, "_accounts", lambda _: ({"owner": {}}, {"owner": 0}))
+    verify = Mock(return_value=dict(grant=GRANT, floors=advanced))
+    monkeypatch.setattr(authority, "_verify", verify)
+    result = authority.resolve(domain.config, SELECTOR, Mock())
+    assert result == dict(GRANT, **SELECTOR, tenant=str(domain.tenant), source=domain.config.issuer.source,
+                          scope="agents", version=1, audience=AUDIENCE, evaluatedAt=123)
+    assert call.call_args.args[0] == "statements/commit"
+    assert call.call_args.kwargs == dict(scope="agents", expectedRevision=1, expectedCheckpoint="f"*64,
+                                         expectedFloors={}, floors=advanced, authorityDigest="d"*64)
+    call.side_effect = [row, saved | {"revision": 2}]
+    with pytest.raises(HistoryConflict):
+        authority.resolve(domain.config, SELECTOR, Mock())
+    call.side_effect = [row]
+    verify.side_effect = AdmissionRejected("revoked")
+    with pytest.raises(AdmissionRejected):
+        authority.resolve(domain.config, SELECTOR, Mock())
+    assert call.call_args.args[0] == "statements/read"
+
+
+@pytest.mark.asyncio
+async def test_private_service_subject_and_binding(monkeypatch, domain):
+    app = FastAPI()
+    app.include_router(router)
+    state = app.state
+    state.credential_bindings = domain.bindings
+    state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+    state.agent_authority_slots = asyncio.Semaphore(2)
+    user = SimpleNamespace(sub="service", scopes=["acl:delegations:read"])
+    claims = dict(azp="controlplane-api-key", spanopticon_auth="api_key")
+    app.dependency_overrides[require_matched_tenant] = lambda: domain.tenant
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_access_token_claims] = lambda: claims
+    resolver = Mock(return_value=GRANT)
+    monkeypatch.setattr(authority, "resolve", resolver)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
+        async def send(**fields):
+            return await client.post("/acl/sociacl/agent-authority/read", json=SELECTOR | fields)
+        response = await send()
+        assert response.json() == GRANT and "no-store" in response.headers["cache-control"]
+        assert (await send(scope="other")).status_code == 400
+        user.sub = "issuer"
+        assert (await send()).status_code == 403
+        user.sub = "service"
+        state.credential_bindings = None
+        assert (await send()).status_code == 503
+        claims["azp"] = "s3rch-web"
+        assert (await send()).status_code == 403
+        resolver.assert_called_once()

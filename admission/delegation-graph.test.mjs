@@ -132,6 +132,14 @@ test('protected forum journal uses current owner authority and retains cancellat
   const revocation = {kind: 'revocation',
     record: {...revoke, sig: signWithKeyring(successor, agentRevocationBytes(revoke), nextKey).value}};
   const source = (rows, candidates) => run({...graph(rows, candidates), forum, statements});
+  const lookup = (rows, target = forum, delegationId = revoke.delegationId, floors = {}) =>
+    run({...graph(rows), forum, statements, agentRequest: {forum: target, delegationId, floors}});
+  const active = lookup([delegation]);
+  assert.deepEqual(active.grant, {principal: body.principal, agent: body.agent,
+    scopes: body.scopes, expiresAt: body.expiresAt});
+  assert.deepEqual(lookup([delegation], forum, revoke.delegationId, active.floors), active);
+  assert.throws(() => lookup([delegation, revocation]), /agent-authority-refused/);
+  assert.throws(() => lookup([]), /agent-authority-refused/);
   const appended = source([], [delegation]);
   assert.deepEqual(appended.snapshot.rows, [delegation]);
   assert.deepEqual(appended.snapshot.history.accounts[0].rotations, [statements[1].record]);
@@ -147,12 +155,16 @@ test('protected forum journal uses current owner authority and retains cancellat
   assert.throws(() => source([], [userGrant]), /wrong-forum/);
   statements.push({kind: 'object', soul: userForum, record: userOwnership.value});
   assert.deepEqual(source([], [userGrant]).snapshot.rows, [userGrant]);
+  assert.throws(() => lookup([delegation], userForum), /agent-authority-refused/);
+  assert.equal(lookup([userGrant], userForum, parseAgentDelegation(userGrant.record).value.id).grant.agent,
+    body.agent);
   assert.throws(() => source([], [signed({...body, issuedAt: f.now - 2}, genesis, f.genesis)]),
     /retired-owner-key/);
   assert.throws(() => source([], [revocation]), /unknown-delegation/);
   const historical = signed({...body, issuedAt: f.now - 1, nonce: prefix + '2'.repeat(32)}, genesis, f.genesis);
   const cancel = {v: 1, principal: body.principal, issuedAt: f.now - 1,
     delegationId: parseAgentDelegation(historical.record).value.id};
+  assert.throws(() => lookup([historical], forum, cancel.delegationId));
   const historicalCancellation = {kind: 'revocation',
     record: {...cancel, sig: signWithKeyring(genesis, agentRevocationBytes(cancel), f.genesis).value}};
   assert.deepEqual(source([historical, historicalCancellation], [delegation]).snapshot.rows,

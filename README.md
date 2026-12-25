@@ -1,6 +1,7 @@
 # acl-service
 
 See [s3r.ch browser access](docs/features/browser-access.md) for tenant and issuer configuration.
+See [current Squad agent authority](docs/features/agent-authority.md) for the private Auth lookup.
 
 ## Network genesis and recovery
 

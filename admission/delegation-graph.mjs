@@ -1,6 +1,6 @@
 import {hasExactFields} from './field-set.mjs';
 import {createHash} from 'node:crypto';
-import {resolveOwnerChain, verifyOwnerObjectRecord} from 'sociacl-ids/owner-chain';
+import {advanceOwnerChainFloor, resolveOwnerChain, verifyOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 import {ownerRotations, statementGraph} from './statement-graph.mjs';
 import {requireCurrentParentOwner} from './app-object-policy.mjs';
 import {lengthPrefixed, objectPrincipal, parseAgentDelegation, parseAgentRevocation, resolveStoreAccount,
@@ -144,6 +144,32 @@ export function delegationGraph(accounts, contextFor, now, graph) {
   }
   const snapshot = {completeThrough: now, audience: graph.audience, history, rows};
   if (rows.length > 1024 || Buffer.byteLength(JSON.stringify(snapshot)) > 4*1024*1024) throw Error('graph-capacity');
+  if (graph.agentRequest !== undefined) {
+    const {forum, delegationId, floors} = graph.agentRequest;
+    const found = held.find(row => row.kind === 'delegation' && row.id === delegationId);
+    if (!rotations || proposed.length || !found || cancelled.has(delegationId))
+      throw Error('agent-authority-refused');
+    const {principal, agent, scopes, nonce, expiresAt} = found.record;
+    const prefix = forumNonce(forum);
+    if (expiresAt <= now || currentForumOwners.get(prefix) !== principal ||
+        !nonce.startsWith(prefix) || take(objectPrincipal(forum)) !== principal)
+      throw Error('agent-authority-refused');
+    // Retained historical signatures are valid journal entries. An active
+    // grant must also validate as a new grant by the current signing key.
+    verify(found, true);
+    const advanced = {};
+    for (const id of new Set([forumOwner, principal, agent])) {
+      const account = resolved.get(id);
+      const before = floors[id] ?? null;
+      if (id === agent && !account && !before) continue; // standalone agent pair
+      if (!account || (id === agent && account.ownerHead.currentKey !== agent))
+        throw Error('agent-authority-refused');
+      const next = take(advanceOwnerChainFloor(before, id, account.ownerHead.rotations,
+        before ? {...ownerContext, ...before} : ownerContext));
+      if (next) advanced[id] = next;
+    }
+    return {grant: {principal, agent, scopes, expiresAt}, floors: advanced};
+  }
   if (graph.publication !== undefined) {
     const {tenant_id, bot_id, forum_id, task_id, assignment_id, session_id, delivery_id,
       delegation_id, principal, artifact_kind, digest, signature} = graph.publication;
