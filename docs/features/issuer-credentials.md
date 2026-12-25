@@ -17,3 +17,9 @@ The existing read endpoint returns only version 1, tenant, source, evaluatedAt,
 the exact credential selector, principal and currentKey to that subject.
 The issuer discards the selector and publishes only the two SEA keys.
 See [delivery order](https://github.com/hyperme-sh/docs/blob/main/architecture/delivery-shapes.md).
+
+For installations with a private listener dedicated to credential history,
+set `PLANE_ACL_CREDENTIAL_ORIGIN` to its HTTPS origin. Only the credential
+read and observe operations use this setting. Other Plane traffic keeps its
+existing URL. An absent setting retains the shared Plane origin behavior.
+An empty or invalid setting refuses the binding.
