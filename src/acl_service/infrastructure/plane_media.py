@@ -104,7 +104,7 @@ class MediaTransaction:
         self.authority = _digest(browser.authority_digest)
         self.index = self.catalog_digest = self.accounts = self.floors = None
         self.documents = {}
-        self.change = self.grant = None
+        self.change = self.grant = self.committed = None
 
     def _request(self, operation, **values):
         from acl_service.infrastructure.plane_journal import request
@@ -159,9 +159,21 @@ class MediaTransaction:
 
     def read(self, kind, **selector):
         key = kind, tuple(sorted(selector.items()))
+        # Wrap reservations must survive uncertain uploads. Plane chooses the
+        # group nonce, so bind the permit to the confirmed row, never a guess.
+        if self.change and self.change[:2] == (kind, selector) and self.committed is None:
+            self.confirm()
+            self.catalog_digest = self.committed["catalogDigest"]
+            self.index = None
+            self.documents.clear()
         if key not in self.documents:
             result = self._request(kind + "/read", **selector)
             _require(all(result.get(k) == v for k, v in selector.items()))
+            if self.committed and self.change[:2] == (kind, selector):
+                _require(result["checkpoint"] == self.committed["checkpoint"]
+                         and result["revision"] == self.committed["revision"]
+                         and result["allocation"] == self.committed["allocation"]
+                         and _decode(result["document"]) == self.change[2])
             from acl_service.infrastructure.issuer_credentials import _accounts
             accounts, floors = _accounts(result["accounts"])
             if self.accounts is not None:
@@ -185,6 +197,10 @@ class MediaTransaction:
         self.change = kind, selector, raw
 
     def confirm(self):
+        if self.committed is not None:
+            self.guard()
+            self.browser.guard(self.scope["evaluatedAt"])
+            return
         if not self.documents:
             _require(self.index is not None and self.change is None and self.grant is None)
             self._request("media/catalog")
@@ -199,7 +215,7 @@ class MediaTransaction:
             _require(self.grant is None)
             kind, fields = next(iter(self.documents))
             selector, extra = dict(fields), {}
-        held = self.read(kind, **selector)
+        held = self.documents[kind, tuple(sorted(selector.items()))]
         result = self._request(kind + "/commit", **selector, **extra, authorityDigest=self.authority,
                                expectedRevision=held["revision"], expectedCheckpoint=held["checkpoint"],
                                expectedCatalog=self.catalog_digest, expectedAllocation=held["allocation"])
@@ -213,3 +229,4 @@ class MediaTransaction:
             previous = None if before is None else (before[2] if kind == "media" else before.document)
             increment = change[2] != previous and (kind == "groups" or before is not None)
             _require(type(result["revision"]) is int and result["revision"] == held["revision"] + int(increment))
+            self.committed = result

@@ -103,3 +103,44 @@ def test_read_only_response_requires_plane_confirmation(journal):
     operation, values = journal.calls[-1]
     assert operation == "media/commit" and "document" not in values
     assert values["expectedCatalog"] == journal.index
+
+
+@pytest.mark.parametrize("kind", ["media", "groups"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_first_wrap_uses_committed_reservation(journal, monkeypatch, kind, changed):
+    selector = journal.group if kind == "groups" else {"object": journal.key}
+    raw = json.dumps({"policy": journal.browser.trust, "uploads": {"digest": {}}}).encode()
+    nonce = b"g" * 32 if kind == "groups" else journal.nonce
+    tenant = journal.store.tenant
+    digest = (group_checkpoint_digest(tenant, "same-group", "set_abc", GroupDocument(2, nonce, raw))
+              if kind == "groups" else media_checkpoint_digest(tenant, journal.key, 2, nonce, raw))
+    saved = False
+
+    def send(operation, scope, **values):
+        nonlocal saved
+        result = journal.send(operation, scope, **values)
+        if operation.endswith("/commit"):
+            assert not saved and values["expectedRevision"] == 1
+            assert values["expectedCheckpoint"] and values["expectedCatalog"] == journal.index
+            assert values["document"] == b64encode(raw).decode()
+            saved = True
+            result["checkpoint"] = digest.hex()
+        elif saved:
+            result.update(revision=2, nonce=b64encode(nonce).decode(), document=b64encode(raw).decode(),
+                          checkpoint=digest.hex(), catalogDigest=("d" if changed else "b") * 64)
+        return result
+
+    monkeypatch.setattr(plane_journal, "request", send)
+    def reserve():
+        with journal.store._transaction(write=True, before_commit=lambda: None) as tx:
+            tx.stage(kind, selector, raw)
+            current = tx.read(kind, **selector)["row"]
+            assert current == (GroupDocument(2, nonce, raw) if kind == "groups" else (2, nonce, raw))
+            assert tx.read(kind, **selector)["row"] == current
+
+    if changed:
+        with pytest.raises(HistoryConflict):
+            reserve()
+    else:
+        reserve()
+    assert [op for op, _ in journal.calls] == [kind + suffix for suffix in ("/read", "/commit", "/read")]
