@@ -34,7 +34,7 @@ def policy_reader(path):
     return read
 
 
-def _source(settings, policy):
+def _load_admission():
     for name in ('history_admission', 'statement_source', 'credential_source'):
         path = Path('/opt/acl-admission') / (name + '.py')
         if name in sys.modules:
@@ -49,6 +49,10 @@ def _source(settings, policy):
         except BaseException:
             sys.modules.pop(name, None)
             raise
+
+
+def _source(settings, policy):
+    _load_admission()
     store = settings.open()
     try:
         return sys.modules['credential_source'].CredentialSource(store, settings.tenant, settings.source, policy_at=policy)
@@ -74,7 +78,9 @@ def load_credential_bindings(environ=None, *, source_factory=None):
             raise ValueError('invalid credential bindings')
         result = {}
         for row in config['bindings']:
-            if type(row) is not dict or set(row) != {'tenant', 'subject', 'postgresFile', 'policyFile'}:
+            if type(row) is not dict or set(row) not in (
+                    {'tenant', 'subject', 'postgresFile', 'policyFile'},
+                    {'tenant', 'subject', 'issuerSource', 'policyFile'}):
                 raise ValueError('invalid credential binding')
             tenant = UUID(row['tenant'])
             if not tenant.int or str(tenant) != row['tenant']:
@@ -84,12 +90,26 @@ def load_credential_bindings(environ=None, *, source_factory=None):
             binding_key = (tenant, row['subject'])
             if binding_key in result:
                 raise ValueError('duplicate credential subject')
-            settings = read_postgres_settings(_path(row['postgresFile']), tenant)
             policy_file = _path(row['policyFile'])
+            if 'issuerSource' in row:
+                from acl_service.infrastructure.issuer_credentials import IssuerCredentials
+                _load_admission()
+                source = UUID(row['issuerSource'])
+                if not source.int or str(source) != row['issuerSource']:
+                    raise ValueError('canonical issuer source required')
+                key = (str(tenant), str(source))
+                if key[:2] in policies and policies[key[:2]] != policy_file:
+                    raise ValueError('conflicting issuer policy')
+                policies[key[:2]] = policy_file
+                if key not in sources:
+                    sources[key] = IssuerCredentials(*key, policy_reader(policy_file))
+                result[binding_key] = CredentialBinding(sources[key])
+                continue
+            settings = read_postgres_settings(_path(row['postgresFile']), tenant)
             key = (settings.tenant, settings.source, settings.history_schema, settings.checkpoint_schema, settings.database_url)
-            if key in policies and policies[key] != policy_file:
+            if key[:2] in policies and policies[key[:2]] != policy_file:
                 raise ValueError('conflicting credential policy')
-            policies[key] = policy_file
+            policies[key[:2]] = policy_file
             if key not in sources:
                 sources[key] = (source_factory or _source)(settings, policy_reader(policy_file))
             result[binding_key] = CredentialBinding(sources[key])

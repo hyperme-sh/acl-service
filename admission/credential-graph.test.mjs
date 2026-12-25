@@ -53,3 +53,16 @@ test('credential field names must match individually', async () => {
   assert.equal(hasExactFields({'address,kind': 'value'}, ['address', 'kind']), false);
   assert.equal(hasExactFields({kind: 'wallet', address: 'value'}, ['address', 'kind']), true);
 });
+
+test('issuer projection returns only verified keys and internal floors', () => {
+  const mode = {credentialClaims:true};
+  for (const credential of [wallet, oidc]) {
+    assert.deepEqual(run(credential, undefined, mode).value,
+      {heads:{[f.genesis]:0}, principal:f.genesis, currentKey:f.genesis});
+  }
+  assert.notEqual(run(wallet, [f.wallet, f.revoke], mode).status, 0);
+  assert.notEqual(run(oidc, [f.wallet], mode).status, 0);
+  assert.notEqual(run(wallet, [f.wallet], {...mode, peers:[
+    {principal:f.peerBinding.principal, genesis:f.peerBinding, entries:[f.peerWalletTie]}
+  ]}).status, 0);
+});

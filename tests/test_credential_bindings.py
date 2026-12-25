@@ -42,3 +42,14 @@ def test_disabled_and_fixed_whole_source_binding():
         source.store.close.assert_called_once()
         config['bindings']=[dict(row,principal='caller filter')]
         with pytest.raises(ValueError):load_credential_bindings({'SOCIACL_CREDENTIAL_BINDINGS_FILE':'/private/bindings'},source_factory=factory)
+
+
+def test_issuer_uses_plane_without_opening_a_database():
+    row = dict(tenant=T, subject='issuer', issuerSource=T, policyFile='/private/policy')
+    config = dict(version=1, bindings=[row])
+    with patch(P + '_private_file', return_value=BytesIO(json.dumps(config).encode())), \
+            patch(P + '_load_admission'), patch(P + 'read_postgres_settings') as postgres, \
+            patch('acl_service.infrastructure.issuer_credentials.IssuerCredentials') as adapter:
+        loaded = load_credential_bindings({'SOCIACL_CREDENTIAL_BINDINGS_FILE': '/private/bindings'})
+    assert loaded[(UUID(T), 'issuer')].source is adapter.return_value
+    postgres.assert_not_called()

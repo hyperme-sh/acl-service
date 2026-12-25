@@ -17,7 +17,7 @@ export function resolveCredentialPrincipals(credential, links, revocations, cont
   return principals;
 }
 
-export function credentialGraph(accounts, contextFor, now, credential) {
+export function credentialGraph(accounts, contextFor, now, credential, claimsOnly = false) {
   if (!credential || typeof credential !== 'object' || Array.isArray(credential)) throw Error('credential-required');
   if (credential.kind === 'wallet') {
     if (!hasExactFields(credential, ['address', 'kind'])) throw Error('credential-fields');
@@ -27,11 +27,13 @@ export function credentialGraph(accounts, contextFor, now, credential) {
     take(parseOidcCredential({iss:credential.iss, tenant:credential.tenant, sub:credential.sub}));
   } else throw Error('credential-kind');
   if (!Number.isSafeInteger(now) || now < 0 || accounts.size < 1 || accounts.size > 64) throw Error('authority-bound');
+  const keys = new Map();
   const heads = {}, history = {completeThrough:now, links:[], accounts:[]}, revocations = [];
   for (const [principal, account] of accounts) {
     if (account.frozen || account.entries.some(row => row.issuedAt > now)) throw Error('frozen-history');
     const diagnostics = [], head = resolveStoreAccount(principal, account.rotations, contextFor(account, now), diagnostics);
     if (diagnostics.length || !head.bindingEpub || head.rotations.length !== account.rotations.length) throw Error('invalid-history');
+    keys.set(principal, head.currentKey);
     heads[principal] = head.rotations.at(-1)?.seq ?? 0;
     history.links.push(...account.links.values());
     revocations.push(...account.ownRevokes);
@@ -41,7 +43,12 @@ export function credentialGraph(accounts, contextFor, now, credential) {
     ? row.kind === 'wallet' && row.address === credential.address
     : row.kind === 'oidc' && row.cred.iss === credential.iss && row.cred.tenant === credential.tenant && row.cred.sub === credential.sub);
   if (links.length > 128 || revocations.length > 1024 || history.links.length > 4096) throw Error('credential-capacity');
-  resolveCredentialPrincipals(credential, links, revocations, principal => contextFor(accounts.get(principal), now));
+  const matches = resolveCredentialPrincipals(credential, links, revocations, principal => contextFor(accounts.get(principal), now));
+  if (claimsOnly) {
+    if (matches.size !== 1) throw Error('unmapped-credential');
+    const [principal] = matches;
+    return {heads, principal, currentKey: keys.get(principal)};
+  }
   const snapshot = {completeThrough:now, credential, links, revocations, history};
   if (Buffer.byteLength(JSON.stringify(snapshot)) > 4*1024*1024) throw Error('credential-capacity');
   return {snapshot, heads};
