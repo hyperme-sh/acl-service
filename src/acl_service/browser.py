@@ -102,9 +102,10 @@ async def bind(request, claims):
         raise HTTPException(503, 'Browser authority unavailable') from None
     names = {'tenant_id', 'https://spanopticon.dev/tenant_id', *settings.auth_tenant_claim_name_list()}
     scopes = _validate(request, claims, tenant, names)
-    if state.credential_slots.locked():
+    # Independent from both issuer workers and the downstream collection quota.
+    if not state.browser_limiter.allow(tenant, claims['sub']) or state.browser_slots.locked():
         raise HTTPException(429, 'Browser authority busy')
-    async with state.credential_slots:
+    async with state.browser_slots:
         try:
             request.state.browser = await to_thread.run_sync(_resolve, binding.source, claims, tenant, scopes)
         except AdmissionRejected:

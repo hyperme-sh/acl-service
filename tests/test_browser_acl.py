@@ -39,7 +39,10 @@ def web(monkeypatch):
     monkeypatch.setattr(deps, 'validate_access_token', AsyncMock(return_value=claims))
     app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
     app.state.contact_slots = asyncio.Semaphore(2)
-    app.state.credential_slots = asyncio.Semaphore(2)
+    app.state.credential_slots = asyncio.Semaphore(0)
+    app.state.browser_slots = asyncio.Semaphore(2)
+    app.state.browser_limiter = Mock()
+    app.state.browser_limiter.allow.return_value = True
     source = Mock(spec=browser.IssuerCredentials)
     source.policy_at = Mock(return_value={'trust': {}})
     credential = dict(kind='oidc', iss=ISSUER, tenant=str(TENANT), sub='member')
@@ -140,3 +143,17 @@ def test_invalid_private_origin_never_falls_back(monkeypatch, origin):
     with pytest.raises(RuntimeError):
         plane_journal.request('media/catalog', dict(tenant=str(TENANT), source='domain', evaluatedAt=100))
     client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_over_quota_browser_never_uses_issuer_or_plane(web):
+    state = web.app.state
+    state.browser_limiter.allow.return_value = False
+    assert (await web.call()).status_code == 429
+    state.browser_limiter.allow.assert_called_once_with(TENANT, 'member')
+    web.source.read_bound.assert_not_called()
+    web.post.assert_not_called()
+    state.browser_limiter.allow.return_value = True
+    state.browser_slots = asyncio.Semaphore(0)
+    assert (await web.call()).status_code == 429
+    web.source.read_bound.assert_not_called()
