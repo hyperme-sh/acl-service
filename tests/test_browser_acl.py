@@ -31,12 +31,12 @@ def web(monkeypatch):
     monkeypatch.setattr(browser, 'time', SimpleNamespace(time=lambda: 100))
     monkeypatch.setattr(browser.settings, 'keycloak_issuer', ISSUER)
     claims = dict(iss=ISSUER, sub='member', azp='s3rch-web', aud=['account', 's3rch-web'],
-                  typ='Bearer', scope='openid acl:contacts:read acl:contacts:write',
+                  typ='Bearer', amr=['mfa'], scope='openid acl:contacts:read acl:contacts:write',
                   principal=OWNER, currentKey=KEY, exp=120)
     app = FastAPI()
     app.include_router(router, prefix='/api/v1')
     nightly.install(app)
-    monkeypatch.setattr(deps, 'get_access_token_claims', AsyncMock(return_value=claims))
+    monkeypatch.setattr(deps, 'validate_access_token', AsyncMock(return_value=claims))
     app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
     app.state.contact_slots = asyncio.Semaphore(2)
     app.state.credential_slots = asyncio.Semaphore(2)
@@ -64,13 +64,15 @@ def web(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://acl') as client:
             data = dict(evaluatedAt=100, kind='descriptor', owner=OWNER)
             return await client.post(PATH + route, headers=headers, json={**data, **fields})
-    return SimpleNamespace(**locals())
+    return SimpleNamespace(app=app, source=source, post=post, call=call, claims=claims,
+                           credential=credential, verify=verify)
 
 
 @pytest.mark.asyncio
 async def test_browser_contact_read_and_signed_write(web):
     result = await web.call()
-    assert result.status_code == 200 and result.json()['revision'] == 0
+    assert result.status_code == 200, result.text
+    assert result.json()['revision'] == 0
     assert web.source.read_bound.call_args.args[0] == web.credential
     assert web.post.call_count == 2
     response = await web.call('write', signature='sig', revision=0, payload='e30=', fence=result.json()['fence'])
