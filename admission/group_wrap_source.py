@@ -6,7 +6,7 @@ import re
 from statement_source import encoded
 from group_key_source import GroupKeyReadPermit, MAX_SAFE
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
-from acl_service.infrastructure.authority_checkpoint import authority_digest
+from acl_service.infrastructure.plane_media import authority_digest
 
 
 from acl_service.domain.group_wrap import GroupWrapWritePermit, GroupWrapReadPermit

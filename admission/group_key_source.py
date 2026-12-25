@@ -5,7 +5,7 @@ import json
 
 from statement_source import encoded
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
-from acl_service.infrastructure.authority_checkpoint import authority_digest
+from acl_service.infrastructure.plane_media import authority_digest
 from acl_service.infrastructure.epoch_verifier import GroupEpochConfigVerifier
 from acl_service.infrastructure.group_epoch_verifier import GroupEpochVerifier
 
@@ -146,7 +146,8 @@ class GroupKeySource:
         at = int(self.media.clock())
         guard = lambda: self.media._guard(at, cancel)
         guard()
-        allocations = GroupAllocationJournal(self.store)
+        from acl_service.infrastructure.plane_media import PlaneMediaStore
+        allocations = self.store if isinstance(self.store, PlaneMediaStore) else GroupAllocationJournal(self.store)
         with self.store._transaction(write=True, before_commit=guard) as db:
             held, document, snapshot, _ = self._load(db, tenant, writer, at, predicate, set_id)
             proof = verify_grant(at)

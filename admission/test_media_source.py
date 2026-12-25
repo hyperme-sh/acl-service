@@ -1449,6 +1449,50 @@ class AllocationConsumptionContracts(MediaSourceContracts):
         return self.source.consume_allocation(TENANT,'owner',record,{},10000,
             verify_grant=kwargs.pop('verify_grant',lambda at:proof),**kwargs)
 
+    def test_plane_registration_and_retry_use_only_typed_media(self):
+        from acl_service.infrastructure.plane_media import PlaneMediaStore, MediaTransaction
+        from contextlib import nullcontext
+        browser = Mock(tenant=TENANT, source=TENANT, authority_digest="c"*64, trust={})
+        store = PlaneMediaStore(TENANT, TENANT)
+        with self.assertRaises(AdmissionRejected):
+            MediaSource(PlaneMediaStore("other", TENANT), TENANT, native=self.native)
+        self.source = MediaSource(store, TENANT, clock=lambda:self.now, native=self.native)
+        with self.assertRaises(AdmissionRejected):
+            self.source.provision(OBJECT, {}, 10000, exclusive_grant=Mock())
+        db = MediaTransaction(browser, True, Mock())
+        db.read = Mock(return_value=dict(row=None, active=True, allocation=None))
+        db.candidates = Mock(return_value=[('media_new',)])
+        self.assertEqual(self.source._catalog_rows(db), [('media_new',)])
+        with self.assertRaises(AdmissionRejected):
+            self.source._accounts(db)
+        db.accounts = {'owner': Mock()}
+        self.assertIs(self.source._accounts(db), db.accounts)
+        with self.assertRaises(AdmissionRejected):
+            self.source._identities(db, 'media_new', {'policy': {'bad':True}}, self.now)
+        record, proof = self.allocation()
+        with (patch.object(store, '_transaction', side_effect=lambda **kw:nullcontext(db)),
+              patch.object(self.source, '_identities', return_value=self.ids)):
+            self.assertTrue(self.consume(record, proof))
+            kind, selector, raw = db.change
+            self.assertEqual((kind, selector), ('media', {'object':'media_new'}))
+            self.assertEqual(db.grant['id'], proof.allocation)
+            row = (1, bytes(32), raw)
+            db.read.return_value.update(row=row, allocation=db.grant)
+            self.assertFalse(self.consume(record, proof))
+            expected = db.allocation('media_new')
+            self.assertEqual(self.source._held_allocation(db, 'media_new'), (expected, expected))
+            db.read.return_value.update(allocation=None)
+            with self.assertRaises(HistoryConflict):
+                self.consume(record, proof)
+            db.read.return_value.update(active=False)
+            with self.assertRaises(HistoryConflict):
+                self.source._load(db, 'media_new', self.now)
+            with self.assertRaises(HistoryConflict):
+                self.source._checkpoint(db, 'media_new', None)
+            db.change = None
+            self.source._save(db, 'media_new', row, json.loads(raw))
+            self.assertEqual(db.change, (kind, selector, raw))
+
     def test_registration_confirmation_requires_current_owner_and_allocation_anchors(self):
         record,proof=self.allocation()
         with patch.object(self.source,'_identities',return_value=self.ids):self.consume(record,proof)

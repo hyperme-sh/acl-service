@@ -29,6 +29,7 @@ class MediaSettings:
     postgres_file: Path | None = None
     postgres_settings: object | None = None
     allocated_wraps: bool = False
+    plane_source: str | None = None
 
 
 def parse_settings(raw):
@@ -36,12 +37,14 @@ def parse_settings(raw):
         raise ValueError('invalid media configuration')
     value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique)
     if (type(value) is not dict or set(value) != {'version', 'bindings'}
-            or type(value['version']) is not int or value['version'] not in (1, 2, 3)
+            or type(value['version']) is not int or value['version'] not in (1, 2, 3, 4)
             or type(value['bindings']) is not list or not 1 <= len(value['bindings']) <= 64):
         raise ValueError('invalid media configuration')
     result, keys, tenants, paths = [], set(), {}, {}
     base={'tenant','subject','reader','storageOrigin','storageKeyFile'}
     fields=base|({'historyFile','freshnessFile'} if value['version']==1 else {'postgresFile'})
+    if value['version'] == 4:
+        fields = base | {'source'}
     for row in value['bindings']:
         if type(row) is not dict or set(row) != fields:
             raise ValueError('invalid media binding')
@@ -61,17 +64,21 @@ def parse_settings(raw):
         if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
                 or parsed.port or parsed.path or parsed.query or parsed.fragment):
             raise ValueError('invalid storage origin')
-        history=freshness=postgres_file=None
+        history=freshness=postgres_file=plane_source=None
         key_file=_path(row['storageKeyFile'])
         if value['version']==1:
             history,freshness=(_path(row[k]) for k in ('historyFile','freshnessFile'))
+        elif value['version'] == 4:
+            plane_source = row['source']
+            if type(plane_source) is not str or not UUID(plane_source).int or str(UUID(plane_source)) != plane_source:
+                raise ValueError('Invalid Plane media source')
         else:
             postgres_file=_path(row['postgresFile'])
         private_paths=tuple(p for p in (history,freshness,postgres_file,key_file) if p is not None)
         if len(set(private_paths)) != len(private_paths) or (tenant, subject) in keys:
             raise ValueError('duplicate media binding or file')
         # One worker and storage client per tenant, shared by every bound reader.
-        spec = (history, freshness, postgres_file, origin, key_file)
+        spec = (history, freshness, postgres_file, plane_source, origin, key_file)
         if tenant in tenants and tenants[tenant] != spec:
             raise ValueError('conflicting tenant storage')
         for path in private_paths:
@@ -80,7 +87,7 @@ def parse_settings(raw):
             paths[path] = (tenant, spec)
         tenants[tenant] = spec
         keys.add((tenant, subject))
-        result.append(MediaSettings(tenant, subject, reader, history, freshness, origin, key_file, postgres_file, allocated_wraps=value['version']==3))
+        result.append(MediaSettings(tenant, subject, reader, history, freshness, origin, key_file, postgres_file, allocated_wraps=value['version'] in (3, 4), plane_source=plane_source))
     return tuple(result)
 
 
@@ -104,6 +111,10 @@ def _prepare_settings(settings):
 
 
 def _same_source(binding, store):
+    from acl_service.infrastructure.plane_media import PlaneMediaStore
+    if binding.plane_source or isinstance(store, PlaneMediaStore):
+        return (isinstance(store, PlaneMediaStore) and store.tenant == str(binding.tenant)
+                and store.source == binding.plane_source)
     if binding.postgres_file is not None:
         return binding.postgres_settings is not None and getattr(store,'binding_spec',None)==binding.postgres_settings
     return (os.path.samefile(binding.history,store.path)
@@ -111,6 +122,10 @@ def _same_source(binding, store):
 
 
 def _provisioned(binding, *, allow_empty=False):
+    if binding.plane_source:
+        # Private Plane checks every document and checkpoint at request time.
+        with _private_file(binding.key_file):
+            return
     if binding.postgres_file is not None:
         if binding.postgres_settings is None:
             raise ValueError('unprepared PostgreSQL configuration')
@@ -169,6 +184,10 @@ def _source(binding):
         except BaseException:
             sys.modules.pop(name, None)
             raise
+    if binding.plane_source:
+        from acl_service.infrastructure.plane_media import PlaneMediaStore
+        store = PlaneMediaStore(str(binding.tenant), binding.plane_source)
+        return sys.modules['media_source'].MediaSource(store, str(binding.tenant))
     from acl_service.infrastructure.sqlite_history_store import SqliteHistoryStore
     if binding.postgres_file is not None:
         if binding.postgres_settings is None:

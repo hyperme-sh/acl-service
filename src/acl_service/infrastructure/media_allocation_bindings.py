@@ -25,12 +25,13 @@ def load_allocation_bindings(environ=None, *, source_factory=None, client_factor
         if len(raw)>65536:raise ValueError()
         value=json.loads(raw,object_pairs_hook=_unique)
         if (type(value) is not dict or set(value)!={'version','bindings'} or type(value['version']) is not int
-                or value['version'] not in (1,2,3) or type(value['bindings']) is not list or not 1<=len(value['bindings'])<=64):raise ValueError()
+                or value['version'] not in (1,2,3,4) or type(value['bindings']) is not list or not 1<=len(value['bindings'])<=64):raise ValueError()
         base=BASE if value['version']==1 else (BASE-{'historyFile','freshnessFile'})|{'postgresFile'}
-        split_retirement=value['version']==3
+        if value['version']==4:base=(base-{'postgresFile'})|{'source'}
+        split_retirement=value['version'] in (3,4)
         extra=EXTRA|{'retirementKeyFile'} if split_retirement else EXTRA
         if any(type(row) is not dict or set(row)!=base|extra for row in value['bindings']):raise ValueError()
-        base_version=2 if split_retirement else value['version']
+        base_version=2 if value['version']==3 else value['version']
         settings=_prepare_settings(parse_settings(canonical({'version':base_version,'bindings':[{key:row[key] for key in base} for row in value['bindings']]})))
         prepared=[];tenants={};paths={}
         for binding,row in zip(settings,value['bindings']):

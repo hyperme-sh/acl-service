@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 from group_item_source import GroupItemSource
+from media_source import MediaSource
 from group_item_grants import grant_key
 from statement_source import encoded
 from acl_service.domain.history_store import AdmissionRejected,HistoryConflict
@@ -19,7 +20,9 @@ class GroupItemCatalogTests(TestCase):
         def transaction(*,write,before_commit):
             self.assertFalse(write);yield self.db;before_commit()
         self.store=SimpleNamespace(_transaction=transaction,active_media_index=False)
-        self.media=Mock(tenant='tenant',clock=lambda:100)
+        self.media=Mock(tenant='tenant',clock=lambda:100,store=self.store)
+        self.media._catalog_rows=lambda db:MediaSource._catalog_rows(self.media,db)
+        self.media._media_row=MediaSource._media_row
         self.source=GroupItemSource(SimpleNamespace(media=self.media,store=self.store))
         self.source._read_permit=Mock(return_value=(object(),{'owner':'owner'},None,None))
     def query(self,sql,args=()):

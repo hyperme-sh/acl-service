@@ -34,6 +34,21 @@ def refused(status, message):
     return HTTPException(status, message, headers=PRIVATE)
 
 
+def bind_media(request, tenant, user, binding):
+    """Reject mixed subject/domain and local stores before reading the body."""
+    from acl_service.infrastructure.plane_media import PlaneMediaStore
+    browser = getattr(request.state, 'browser', None)
+    store = getattr(getattr(binding, 'authority', None), 'store', None)
+    if browser is None and not isinstance(store, PlaneMediaStore):
+        return
+    if (browser is None or not isinstance(store, PlaneMediaStore)
+            or browser.tenant != tenant or browser.subject != user.sub
+            or browser.principal != binding.reader or str(tenant) != store.tenant
+            or browser.source != store.source or 'acl:media:read' not in browser.scopes):
+        raise refused(403, 'Browser media binding refused')
+    store.bind(browser)
+
+
 @asynccontextmanager
 async def capacity(slots):
     if slots.locked():
@@ -88,6 +103,7 @@ async def _private_operation(action,request,tenant,user):
     if bindings is None:
         raise refused(503, 'Private wrap source unavailable')
     binding = bindings.get((tenant, user.sub))
+    bind_media(request, tenant, user, binding)
     if binding is None or binding.tenant != str(tenant) or binding.store.tenant != str(tenant):
         raise refused(403, 'Private wrap access refused')
     if 'acl:media:read' not in user.scopes or (action=='group-consent-append' and 'acl:media:write' not in user.scopes):
@@ -170,5 +186,5 @@ async def _private_operation(action,request,tenant,user):
         raise refused(403, 'Private media access refused') from None
     except WrapDeliveryRejected:
         raise refused(403, 'Private wrap access refused') from None
-    except TimeoutError:
+    except (TimeoutError, RuntimeError):
         raise refused(503, 'Private wrap source unavailable') from None

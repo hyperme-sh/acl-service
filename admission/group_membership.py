@@ -6,7 +6,7 @@ import json
 from history_admission import HistoryAdmission, _record, _peer_inputs
 from statement_source import encoded
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
-from acl_service.infrastructure.authority_checkpoint import authority_digest
+from acl_service.infrastructure.plane_media import authority_digest
 
 MAX_REVISION = 9007199254740991
 

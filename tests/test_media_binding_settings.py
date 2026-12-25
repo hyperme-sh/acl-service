@@ -77,6 +77,20 @@ class MediaBindingUnits(TestCase):
             self.assertIs(m._source(binding),source.return_value)
         store.assert_called_once_with(binding.history,freshness_path=binding.freshness,require_authority_checkpoint=True)
         source.assert_called_once_with(store.return_value,TENANT)
+        held = {k:v for k,v in row().items() if k not in ('historyFile', 'freshnessFile')}
+        held['source'] = TENANT
+        config = dict(version=4, bindings=[held])
+        plane, = m.parse_settings(json.dumps(config).encode())
+        with patch.dict(sys.modules, modules), patch.object(m, '_private_file', return_value=io.BytesIO()):
+            m._provisioned(plane)
+            m._source(plane)
+        backend = source.call_args.args[0]
+        self.assertTrue(m._same_source(plane, backend))
+        self.assertFalse(m._same_source(binding, backend))
+        self.assertFalse(m._same_source(plane, store.return_value))
+        held['source'] = TENANT.upper()
+        with self.assertRaises(ValueError):
+            m.parse_settings(json.dumps(config).encode())
         for name in ('history_admission','group_source','group_membership','group_key_source','group_wrap_source','group_item_source','group_owner_wrap_source'):
             with patch.dict(sys.modules,{**modules,name:SimpleNamespace(__file__='/tmp/other.py')}):
                 with self.assertRaises(ValueError):m._source(binding)

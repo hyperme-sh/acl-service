@@ -26,8 +26,9 @@ def load_group_allocation_bindings(environ=None, *, source_factory=None, client_
         if len(raw)>65536:raise ValueError()
         value=json.loads(raw,object_pairs_hook=_unique)
         if (type(value) is not dict or set(value)!={'version','bindings'} or type(value['version']) is not int
-                or value['version'] != 2 or type(value['bindings']) is not list or not 1<=len(value['bindings'])<=64):raise ValueError()
+                or value['version'] not in (2,4) or type(value['bindings']) is not list or not 1<=len(value['bindings'])<=64):raise ValueError()
         base=(BASE-{'historyFile','freshnessFile'})|{'postgresFile'}
+        if value['version']==4:base=(base-{'postgresFile'})|{'source'}
         if any(type(row) is not dict or set(row)!=base|EXTRA for row in value['bindings']):raise ValueError()
         settings=_prepare_settings(parse_settings(canonical({'version':value['version'],'bindings':[{key:row[key] for key in base} for row in value['bindings']]})))
         prepared=[];tenants={};paths={}
@@ -75,6 +76,9 @@ def load_group_allocation_bindings(environ=None, *, source_factory=None, client_
 
 
 def _group_ready(authority):
+    from acl_service.infrastructure.plane_media import PlaneMediaStore
+    if isinstance(authority.store, PlaneMediaStore):
+        return
     from acl_service.infrastructure.group_media_journal import GroupMediaJournal
     from acl_service.infrastructure.group_allocation_journal import GroupAllocationJournal
     GroupMediaJournal(authority.store)

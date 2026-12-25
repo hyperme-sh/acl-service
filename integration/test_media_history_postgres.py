@@ -255,7 +255,7 @@ def test_active_startup_accepts_more_than_64_retained_tombstones(source,tmp_path
     settings=PostgresMediaSettings(url,**spec,active_media_index=True)
     config=tmp_path/'source.json';config.write_text('{}');config.chmod(0o600)
     key=tmp_path/'storage.key';key.write_text('private');key.chmod(0o600)
-    binding=SimpleNamespace(postgres_file=config,key_file=key,postgres_settings=settings,tenant=spec['tenant'])
+    binding=SimpleNamespace(plane_source=None,postgres_file=config,key_file=key,postgres_settings=settings,tenant=spec['tenant'])
     current=settings.open()
     try:
         with current._transaction(write=False) as db:

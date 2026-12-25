@@ -299,3 +299,25 @@ async def test_member_consent_recovery_and_withdrawal_view_are_read_only(setup):
         assert (await client.post(check,json={**body,'row':{}})).status_code==503
         assert (await client.post(withdraw,json=body)).status_code==503
     s.authority.authorize_read.assert_not_awaited();s.store.read.assert_not_awaited()
+
+
+def test_browser_never_uses_local_or_another_readers_store():
+    from acl_service.infrastructure import plane_media
+    from acl_service.interfaces.api.private_wrap_routes import bind_media
+    browser = SimpleNamespace(tenant=uuid4(), source=str(uuid4()), subject="alice",
+                              scopes={"acl:media:read"}, principal="reader")
+    request = SimpleNamespace(state=SimpleNamespace(browser=browser))
+    binding = SimpleNamespace(reader=browser.principal, authority=SimpleNamespace(store=object()))
+    user = SimpleNamespace(sub=browser.subject)
+    with pytest.raises(HTTPException) as err:
+        bind_media(request, browser.tenant, user, binding)
+    assert err.value.status_code == 403
+    binding.authority.store = plane_media.PlaneMediaStore(str(browser.tenant), browser.source)
+    bind_media(request, browser.tenant, user, binding)
+    for field, obj in (("sub", user), ("source", browser), ("reader", binding)):
+        original = getattr(obj, field)
+        setattr(obj, field, "someone else")
+        with pytest.raises(HTTPException) as err:
+            bind_media(request, browser.tenant, user, binding)
+        assert err.value.status_code == 403
+        setattr(obj, field, original)

@@ -14,7 +14,7 @@ from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.domain.group_wrap import GroupWrapRejected, publish_group_wrap, deliver_group_wrap
 from acl_service.domain.group_owner_wrap import OwnerWrapRejected, deliver_owner_wrap
 from acl_service.domain.group_item_delivery import GroupItemDeliveryRejected, publish_group_item_wrap, deliver_group_item_wrap
-from acl_service.interfaces.api.private_wrap_routes import PRIVATE, capacity, refused
+from acl_service.interfaces.api.private_wrap_routes import bind_media, PRIVATE, capacity, refused
 from acl_service.interfaces.api.signed_store_routes import _unique_fields, _invalid_constant
 
 router=APIRouter(prefix='/acl/sociacl/media/groups',tags=['SociACL'])
@@ -145,6 +145,7 @@ async def operation(action,request,tenant,user):
     bindings=getattr(request.app.state,prefix+'_bindings')
     if bindings is None:raise refused(503,'Group wraps unavailable')
     binding=bindings.get((tenant,user.sub))
+    bind_media(request, tenant, user, binding)
     scope='acl:media:read' if action in ('wrap-read','item-wrap-read','item-reader-catalog') else 'acl:media:write'
     if binding is None or binding.tenant!=str(tenant) or binding.store.tenant!=str(tenant) or scope not in user.scopes:
         raise refused(403,'Group wrap access refused')
@@ -165,7 +166,7 @@ async def operation(action,request,tenant,user):
             return JSONResponse(result,headers=PRIVATE)
     except HistoryConflict:raise refused(409,'Group wrap authority changed; reconcile') from None
     except (AdmissionRejected,GroupWrapRejected,GroupItemDeliveryRejected,OwnerWrapRejected):raise refused(403,'Group wrap refused') from None
-    except TimeoutError:raise refused(503,'Group wraps unavailable') from None
+    except (TimeoutError, RuntimeError):raise refused(503,'Group wraps unavailable') from None
 
 
 @router.post('/wrap-view')
