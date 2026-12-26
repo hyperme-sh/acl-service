@@ -25,9 +25,9 @@ Keep signing and recovery keys on the client.
 | contacts/write | acl:contacts:write and the owner's signature |
 | [statements and delegations](browser-graphs.md) | acl:statements:read or acl:delegations:read for snapshot, corresponding write scope for append |
 | [media](browser-media.md) | acl:media:read plus the operation's existing permissions |
+| [vault](browser-vault.md) | acl:vault:read or acl:vault:write and an active owner signature |
 
-The issuer may also send acl:vault:read and acl:vault:write for the separate
-vault contract. These grant no collection access here. Reject any other ACL
+Vault permissions grant no access to other collections. Reject any other ACL
 scope. The credential-source endpoint, publication, administrative and test
 operations stay unavailable to browser tokens. Enrolled readers may read
 public descriptors. Only the owner may read a contact vault or write either

@@ -9,6 +9,7 @@ from acl_service.domain.history_store import HistoryConflict
 from acl_service.infrastructure.statement_bindings import _unique
 
 _SELECTORS = {
+    'vault': ('principal', 'vaultId', 'objectId', 'authorityDigest'),
     'contacts': ('principal', 'kind'),
     'statements': ('scope',),
     'media': ('object',),
