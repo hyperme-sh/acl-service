@@ -260,6 +260,13 @@ class BrowserGraph:
         if operation == 'create':
             return self._initialize(context, rows, cancel)
         reader = self._reader()
+        if (reader and operation is None and self.row_field == 'rows' and self.forum is not None
+                and len(rows) == 2 and {r['kind'] for r in rows} == {'see', 'post'}):
+            target = rows[0]['record'].get('accessor')
+            _require(isinstance(target, str) and _KEY.fullmatch(target) and target != self.browser.principal
+                     and all(r['record'].get('accessor') == target
+                             and r['record'].get('object') == self.forum for r in rows))
+            reader['grantTarget'] = target
         row = plane_journal.request('statements/read', context, scope=scope, **reader)
         if row.get('scope') != scope or (not reader and row.get('authorityDigest') != self.browser.authority_digest):
             raise HistoryConflict('forum authority changed')
@@ -272,6 +279,12 @@ class BrowserGraph:
             raise HistoryConflict('forum snapshot changed')
         accounts, observed = _accounts(row['accounts'])
         _require(self.browser.principal in accounts and not any(observed.values()))
+        if 'grantTarget' in reader:
+            proposed, seen = _accounts([row['grantAccount']])
+            _require(set(proposed) == {reader['grantTarget']} and not any(seen.values())
+                     and re.fullmatch('[0-9a-f]{64}', row['grantDigest']))
+            accounts.update(proposed)
+            reader['grantDigest'] = row['grantDigest']
         floors = self._advance(accounts, doc, at, row['floors'])
         if operation == 'rotate':
             verified = self._rotate(accounts, doc, at, rows, floors)
