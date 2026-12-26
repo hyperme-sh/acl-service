@@ -90,3 +90,26 @@ PY
 docker run --rm --network none --read-only "$image" cat /usr/share/acl-service/notices/runtime-review.json
 bash scripts/check-library-replacement.sh "$image"
 bash scripts/check-no-source-bundles.sh "$image"
+
+# Exercise the staged entry point with the shipped admission bundle and
+# private file modes. The fixture has no network or database access.
+docker run --rm --network none --read-only --tmpfs /tmp "$image" python -I -c '
+import json, os, secrets
+from pathlib import Path
+from uuid import uuid4
+from acl_service.plane_startup import create_app, ISSUER_SUBJECT, TEST_ISSUER, TEST_TENANT
+os.umask(0o077)
+bindings = Path("/tmp/issuer-bindings")
+bindings.write_text(json.dumps({"version": 1, "bindings": [
+    dict(tenant=TEST_TENANT, subject=ISSUER_SUBJECT, issuerSource=str(uuid4()), policyFile="/tmp/policy")
+]}))
+os.environ.update(KEYCLOAK_ISSUER=TEST_ISSUER, S3RCH_ACL_ENROLLMENT_ISSUER=TEST_ISSUER,
+    S3RCH_SPANOPTICON_TENANT_ID=TEST_TENANT, S3RCH_ACL_ISSUER_SUBJECT=ISSUER_SUBJECT,
+    S3RCH_TEST_SQUAD_CREATION="true", SOCIACL_CREDENTIAL_BINDINGS_FILE=str(bindings),
+    PLANE_ACL_CREDENTIAL_ORIGIN="https://plane.invalid", PLANE_ACL_CREDENTIAL_TOKEN=secrets.token_hex(32))
+from fastapi.testclient import TestClient
+with TestClient(create_app()) as client:
+    assert client.post("/internal/issuer/credential", json={}).status_code == 403
+    assert client.post("/api/v1/acl/sociacl/contacts/read", json={}).status_code == 503
+print("Verified staged ACL issuer startup without a database")
+'
