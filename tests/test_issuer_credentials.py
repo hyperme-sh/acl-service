@@ -77,3 +77,23 @@ def test_invalid_domains_do_not_observe(domain, fault, monkeypatch):
     with pytest.raises((AdmissionRejected, HistoryConflict)):
         domain.read()
     assert len(domain.calls) == 1
+
+
+def test_private_issuer_origin_is_independent_of_other_plane_calls(monkeypatch):
+    monkeypatch.setenv('HYPERMESH_PLANE_URL', 'http://plane:8000')
+    monkeypatch.setenv('PLANE_ACL_CREDENTIAL_ORIGIN', 'https://api.test.hyperme.sh:8444')
+    monkeypatch.setenv('PLANE_ACL_CREDENTIAL_TOKEN', 'unit')
+    source = issuer.IssuerCredentials('tenant', 'source', lambda _: {})
+    with source.store:
+        assert str(source.store.base_url) == (
+            'https://api.test.hyperme.sh:8444/api/v1/hypermesh/internal/acl/credential-source/')
+    assert issuer.os.environ['HYPERMESH_PLANE_URL'] == 'http://plane:8000'
+
+
+@pytest.mark.parametrize('origin', ['', 'http://plane:8000', 'https://plane.example/other'])
+def test_invalid_private_origin_does_not_fall_back(monkeypatch, origin):
+    monkeypatch.setenv('HYPERMESH_PLANE_URL', 'https://plane.example')
+    monkeypatch.setenv('PLANE_ACL_CREDENTIAL_ORIGIN', origin)
+    monkeypatch.setenv('PLANE_ACL_CREDENTIAL_TOKEN', 'unit')
+    with pytest.raises(AdmissionRejected):
+        issuer.IssuerCredentials('tenant', 'source', lambda _: {})
