@@ -60,3 +60,10 @@ the indexed Auth account for the configured issuer, tenant, client and subject.
 The private Squad request also binds the authenticated reader and their current
 checkpoint. The append fence covers the protected journal and its signers.
 The verifier work limit applies to a single graph, independent of tenant size.
+
+For issuer-scoped Squad creation and read-only statement snapshots, one
+verifier process checks the signed graph and independently resolves the
+owner against the protected rotation floor. Creation resolves only the
+retained rows. Snapshots resolve the stored rows. Both checks use the
+same evaluation second. No authority is cached between requests, and a
+clock change still requires a fresh evaluation.
