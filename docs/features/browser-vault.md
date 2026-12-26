@@ -28,9 +28,32 @@ origin and `S3RCH_ACL_VAULT_STORAGE_API_KEY` for its tenant service key with
 only storage:vault:read and storage:vault:write. The gateway exchanges the
 service key for a Storage session. Keep this credential out of browser config.
 
-ACL rechecks Plane authority before each Storage call and before releasing
-the response. Storage checks the quoted revision atomically on replacement.
-A head conflict returns 409. On a lost response, read the head before retrying
-because the write may have committed. Objects use the vault-scoped hash from
-[the scoped store](https://github.com/FyberLabs/s3r.ch/blob/master/lib/vault-scoped-store-server.ts).
-A duplicate upload succeeds only after ACL verifies the stored digest.
+## Publishing a revision
+
+Use fresh vaults only. ACL uses the existing private Plane journal origin and
+credential described in [browser access](browser-access.md). Plane's
+[private ACL journal](https://github.com/hyperme-sh/plane/blob/main/docs/features/acl-journals.md)
+is the sole source of published revisions. An absent pointer returns null.
+Missing or corrupted ciphertext for a published pointer fails closed.
+
+ACL first checks the expected head revision. It stages ciphertext in Storage
+with `If-None-Match: *`. The record key is the lowercase SHA-256 hex digest of
+four UTF-8 strings joined by NUL bytes, in this order.
+
+1. `s3rch-vault-candidate-v1`
+2. The vault ID
+3. The object ID or the literal `head`
+4. The ciphertext SHA-256 hex digest
+
+If the record exists, ACL verifies its digest before reuse. It refreshes
+authority before each Storage request and before publication. ACL sends the
+digest, current authority digest, signed expected revision and earliest
+expiry of the signature, bearer and policy to Plane. Plane publishes the
+reference atomically with checks on the current authority and revision.
+A conflict returns 409. Unpublished candidates may remain in Storage and are
+unreachable through the browser API. Replacing a head leaves the older
+ciphertext in Storage. ACL never falls back to old record addresses.
+
+ACL verifies every read against the published digest and rechecks authority
+before returning data. If a response is lost, read the head before retrying
+because publication may already have succeeded.

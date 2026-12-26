@@ -70,7 +70,7 @@ async def _handle(request, browser):
             raise AdmissionRejected()
         op.check_time()
 
-    result = await vault_storage.execute(browser.tenant, op, authorize)
+    result = await vault_storage.execute(browser, op, authorize)
     await authorize()
     return JSONResponse(result, headers={'Cache-Control': 'private, no-store',
                                          'Vary': 'Authorization, Origin', 'X-Content-Type-Options': 'nosniff'})

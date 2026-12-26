@@ -52,7 +52,8 @@ def _ciphertext(encoded, digest):
 
 @dataclass(frozen=True)
 class Operation:
-    key: str
+    vault_id: str
+    digest: str | None
     object_id: str | None
     expected: str | None
     data: bytes | None
@@ -60,8 +61,15 @@ class Operation:
     expires: int
 
     def check_time(self):
-        if not self.issued <= int(time.time()) < self.expires:
+        at = int(time.time())
+        if not self.issued <= at < self.expires:
             raise AdmissionRejected()
+        return at
+
+    def candidate(self, digest):
+        target = self.object_id or 'head'
+        address = f's3rch-vault-candidate-v1\0{self.vault_id}\0{target}\0{digest}'
+        return sha256(address.encode()).hexdigest()
 
 
 def admit(body, browser, origin, owners):
@@ -88,16 +96,11 @@ def admit(body, browser, origin, owners):
     if (scope not in browser.scopes or op['origin'] != origin or op['owner'] != browser.principal
             or owners.get(vault) != browser.principal):
         raise AdmissionRejected()
-    key, object_id = vault, None
-    if action in ('putObject', 'getObject'):
-        object_id = address
-        key = sha256(f's3rch-vault-object-v1\0{vault}\0{address}'.encode()).hexdigest()
-        if key in owners:
-            raise ValueError()
-    elif address != vault:
+    object_id = address if action in ('putObject', 'getObject') else None
+    if object_id is None and address != vault:
         raise ValueError()
     _verify(browser.current_key, body['sig'], op)
     data = _ciphertext(body['bytes'], digest) if write else None
-    operation = Operation(key, object_id, expected, data, issued, expires)
+    operation = Operation(vault, digest, object_id, expected, data, issued, expires)
     operation.check_time()
     return operation
