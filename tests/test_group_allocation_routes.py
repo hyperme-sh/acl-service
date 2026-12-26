@@ -74,13 +74,9 @@ async def test_disconnect_cancels_pending_authority_work():
 
 
 @pytest.mark.asyncio
-async def test_assembled_application_reaches_allocation_before_group_action(setup,monkeypatch):
+async def test_assembled_application_reaches_allocation_before_group_action(setup):
     import importlib
-    from starlette.middleware.base import BaseHTTPMiddleware
     module=importlib.import_module('acl_service.app')
-    class NoDatabase(BaseHTTPMiddleware):
-        async def dispatch(self,request,call_next):return await call_next(request)
-    monkeypatch.setattr(module,'AclServiceDbMiddleware',NoDatabase)
     s=setup
     app=module.create_app(signed_store_bindings={},statement_bindings={},delegation_bindings={},
         private_wrap_bindings={},media_allocation_bindings={},group_allocation_bindings={(s.tenant,s.user.sub):s.binding})

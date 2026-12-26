@@ -1660,7 +1660,8 @@ ambiguous response, read the state and verify again before signing a new write.
 The historical database adapter is retained only as a test fixture.
 Signed keyring reads and operations run without the ACL request database
 session. They require a single tenant header matching the authenticated tenant
-and a writer bound to that tenant and subject. Other tenant routes retain
-their existing session handling.
+and a writer bound to that tenant and subject. Tenant middleware validates one UUID header when supplied. It no longer
+opens a database transaction. Stores that still use SQL set tenant scope on
+their own connections.
 
 See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.

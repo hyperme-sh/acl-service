@@ -5,7 +5,7 @@ PostgreSQL/RLS and live identity acceptance are deliberately not claimed here.
 """
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 import unittest
 import uuid
 
@@ -14,7 +14,7 @@ from auth_service.schemas import AuthMeResponse
 from spanopticon_models.sociacl import SociACLShareMode, PoliticalViewCategory
 
 RELEASE_MODE = next(mode.value for mode in SociACLShareMode if mode.value not in ("notify_only", "negotiate"))
-from acl_service import deps, middleware
+from acl_service import deps
 from acl_service.app import create_app
 from acl_service.domain import sociacl_evaluator
 from acl_service.infrastructure import enforcer_factory
@@ -25,10 +25,6 @@ class ImageHTTPTests(unittest.TestCase):
     def setUp(self):
         self.patches = ExitStack()
         self.addCleanup(self.patches.close)
-        session = AsyncMock()
-        session.__aenter__.return_value = session
-        self.patches.enter_context(patch.object(middleware, "get_session_maker", return_value=lambda: session))
-        self.patches.enter_context(patch.object(middleware, "set_current_tenant_id_guc", AsyncMock()))
         self.tenant = uuid.uuid4()
         self.app = create_app()
         self.app.state.sync_engine = object()

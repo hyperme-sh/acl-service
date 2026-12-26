@@ -8,4 +8,9 @@ HTTP 503 with no-store until their Plane contracts are available.
 No permission, identity or verification result is inferred from a failed call.
 Keep the setting absent on existing deployments.
 
+The full runtime also runs without a request-wide async pool. It still
+requires the synchronous database engine for the remaining legacy stores.
+Header parsing supplies request context only. Authorization checks remain
+with the authenticated route dependencies and stores.
+
 Track the [Plane migration](https://github.com/hyperme-sh/plane/issues/28).

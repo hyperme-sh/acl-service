@@ -119,13 +119,9 @@ async def test_item_view_binds_owner_and_scope_without_storage(setup):
         assert result.status_code==403 and 'private source detail' not in result.text
 
 @pytest.mark.asyncio
-async def test_assembled_routes_precede_generic_group_action(setup,monkeypatch):
+async def test_assembled_routes_precede_generic_group_action(setup):
     import importlib
-    from starlette.middleware.base import BaseHTTPMiddleware
     module=importlib.import_module('acl_service.app')
-    class NoDatabase(BaseHTTPMiddleware):
-        async def dispatch(self,request,call_next):return await call_next(request)
-    monkeypatch.setattr(module,'AclServiceDbMiddleware',NoDatabase)
     s=setup
     app=module.create_app(signed_store_bindings={},statement_bindings={},delegation_bindings={},
         private_wrap_bindings={(s.tenant,s.user.sub):s.binding},media_allocation_bindings={},group_allocation_bindings={},
