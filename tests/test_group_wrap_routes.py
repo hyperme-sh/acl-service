@@ -119,7 +119,7 @@ async def test_item_view_binds_owner_and_scope_without_storage(setup):
         assert result.status_code==403 and 'private source detail' not in result.text
 
 @pytest.mark.asyncio
-async def test_assembled_routes_precede_generic_group_action(setup):
+async def test_assembled_routes_precede_generic_group_action(setup,monkeypatch):
     import importlib
     module=importlib.import_module('acl_service.app')
     s=setup
