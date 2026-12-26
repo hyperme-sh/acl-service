@@ -47,20 +47,36 @@ def _parse(data, browser, origin, owners):
     return admit(body, browser, origin, owners)
 
 
-async def _handle(request, browser):
-    origin, owners = _policy(browser.tenant)
-    if request.headers.getlist('origin') != [origin]:
+async def _admit(request, browser, origin, owners):
+    if browser.principal not in owners.values() or request.headers.getlist('origin') != [origin]:
         raise AdmissionRejected()
     types = request.headers.getlist('content-type')
     if (len(types) != 1 or types[0].split(';')[0] != 'application/json'
             or request.headers.getlist('content-encoding') not in ([], ['identity'])):
         raise HTTPException(415, 'Expected JSON')
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > LIMIT:
-            raise HTTPException(413, 'Vault request too large')
-        data.extend(chunk)
-    op = await to_thread.run_sync(_parse, data, browser, origin, owners)
+    # Reserve one upload per verified owner, including across linked OIDC
+    # subjects. Bound aggregate buffering independently of backend capacity.
+    uploads = request.app.state.vault_uploads
+    if browser.principal in uploads or len(uploads) >= 4:
+        raise HTTPException(429, 'Vault upload busy')
+    uploads.add(browser.principal)
+    try:
+        async with asyncio.timeout(10):
+            data = bytearray()
+            async for chunk in request.stream():
+                if len(data) + len(chunk) > LIMIT:
+                    raise HTTPException(413, 'Vault request too large')
+                data.extend(chunk)
+            return await to_thread.run_sync(_parse, data, browser, origin, owners)
+    except TimeoutError:
+        raise HTTPException(408, 'Vault upload expired') from None
+    finally:
+        uploads.remove(browser.principal)
+
+
+async def _handle(request, browser):
+    origin, owners = _policy(browser.tenant)
+    op = await _admit(request, browser, origin, owners)
 
     async def authorize():
         if await request.is_disconnected():
@@ -70,8 +86,12 @@ async def _handle(request, browser):
             raise AdmissionRejected()
         op.check_time()
 
-    result = await vault_storage.execute(browser, op, authorize)
-    await authorize()
+    slots = request.app.state.vault_slots
+    if slots.locked():
+        raise HTTPException(429, 'Vault busy')
+    async with slots:
+        result = await vault_storage.execute(browser, op, authorize)
+        await authorize()
     return JSONResponse(result, headers={'Cache-Control': 'private, no-store',
                                          'Vary': 'Authorization, Origin', 'X-Content-Type-Options': 'nosniff'})
 
@@ -82,18 +102,14 @@ async def vault(request: Request, tenant: UUID = Depends(require_matched_tenant)
     browser = getattr(request.state, 'browser', None)
     if browser is None or browser.tenant != tenant or browser.subject != user.sub:
         raise HTTPException(403, 'Vault access refused')
-    slots = request.app.state.vault_slots
-    if slots.locked():
-        raise HTTPException(429, 'Vault busy')
-    async with slots:
-        try:
-            async with asyncio.timeout(120):
-                return await _handle(request, browser)
-        except AdmissionRejected:
-            raise HTTPException(403, 'Vault access refused') from None
-        except HistoryConflict:
-            raise HTTPException(409, 'Vault changed') from None
-        except (ValueError, RecursionError, ClientDisconnect):
-            raise HTTPException(400, 'Invalid vault operation') from None
-        except (OSError, RuntimeError, KeyError, TypeError, httpx.HTTPError, httpx.InvalidURL):
-            raise HTTPException(503, 'Vault unavailable') from None
+    try:
+        async with asyncio.timeout(120):
+            return await _handle(request, browser)
+    except AdmissionRejected:
+        raise HTTPException(403, 'Vault access refused') from None
+    except HistoryConflict:
+        raise HTTPException(409, 'Vault changed') from None
+    except (ValueError, RecursionError, ClientDisconnect):
+        raise HTTPException(400, 'Invalid vault operation') from None
+    except (OSError, RuntimeError, KeyError, TypeError, httpx.HTTPError, httpx.InvalidURL):
+        raise HTTPException(503, 'Vault unavailable') from None

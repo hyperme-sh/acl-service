@@ -62,7 +62,7 @@ async def _storage(tenant, op, digest, authorize):
             async with client.stream('PUT', endpoint, content=op.data, headers={
                     **headers, 'If-None-Match': '*', 'Content-Type': 'application/octet-stream'}) as response:
                 if response.status_code == 201:
-                    return
+                    return op.data
                 if response.status_code != 412:
                     raise RuntimeError()
         # A candidate left by a failed publication may be reused only after

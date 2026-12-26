@@ -236,6 +236,7 @@ def create_app(
     app.state.credential_bindings = MappingProxyType(dict(credential_bindings)) if credential_bindings is not None else None
     app.state.credential_slots = asyncio.Semaphore(2)
     from acl_service.interfaces.api.vault_routes import router as vault_router
+    app.state.vault_uploads = set()
     app.state.vault_slots = asyncio.Semaphore(2)
     app.include_router(vault_router, prefix='/api/v1')
     app.state.browser_slots = asyncio.Semaphore(2)

@@ -46,6 +46,7 @@ def vault(web, monkeypatch):
     monkeypatch.setenv('S3RCH_ACL_VAULT_STORAGE_ORIGIN', 'https://storage.example')
     monkeypatch.setattr(browser_vault, 'time', SimpleNamespace(time=lambda: 100))
     web.app.include_router(router, prefix='/api/v1')
+    web.app.state.vault_uploads = set()
     web.app.state.vault_slots = asyncio.Semaphore(2)
     private = ec.generate_private_key(ec.SECP384R1())
     point = private.public_key().public_numbers()
@@ -89,9 +90,13 @@ def vault(web, monkeypatch):
     monkeypatch.setattr(httpx, 'AsyncClient',
                         lambda **kw: client(transport=httpx.MockTransport(storage), **kw))
 
-    async def call(body, origin=ORIGIN, **headers):
+    async def call(body, origin=ORIGIN, stream=None, **headers):
         async with client(transport=httpx.ASGITransport(app=web.app), base_url='https://acl') as session:
-            return await session.post('/api/v1/acl/sociacl/vault', json=body,
+            payload = {'json': body}
+            if stream:
+                payload = {'content': stream}
+                headers['Content-Type'] = 'application/json'
+            return await session.post('/api/v1/acl/sociacl/vault', **payload,
                                       headers={**HEADERS, 'Origin': origin, **headers})
 
     return SimpleNamespace(plane=plane, calls=calls, responses=responses, call=call, web=web,
@@ -206,3 +211,40 @@ async def test_missing_published_ciphertext_is_not_an_empty_vault(vault):
     vault.plane.pointers[None] = REVISION, OBJECT
     vault.responses.append((404, b''))
     assert (await vault.call(vault.sign('read'))).status_code == 503
+
+
+async def test_slow_owner_upload_does_not_reserve_backend(vault):
+    started, finish = asyncio.Event(), asyncio.Event()
+    state = vault.web.app.state
+
+    async def slow_upload():
+        started.set()
+        await finish.wait()
+        yield json.dumps(vault.sign('read')).encode()
+
+    task = asyncio.create_task(vault.call(None, stream=slow_upload()))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        assert state.vault_uploads == {OWNER}
+        assert (await vault.call(vault.sign('read'))).status_code == 429
+        async with state.vault_slots:
+            assert not state.vault_slots.locked()
+        assert not vault.plane.requests
+    finally:
+        finish.set()
+    assert (await task).status_code == 200
+    assert not state.vault_uploads
+
+
+async def test_unconfigured_owner_rejected_before_reading_body(vault, monkeypatch):
+    monkeypatch.setenv('S3RCH_ACL_VAULT_POLICY', json.dumps(dict(
+        tenant=str(TENANT), origin=ORIGIN, owners={VAULT: vault.web.claims['currentKey']})))
+
+    consumed = asyncio.Event()
+
+    async def unexpected():
+        consumed.set()
+        yield b''
+
+    assert (await vault.call(None, stream=unexpected())).status_code == 403
+    assert not consumed.is_set() and not vault.web.app.state.vault_uploads

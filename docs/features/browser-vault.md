@@ -9,6 +9,9 @@ the browser Origin and an application/json body containing exactly `op`, `sig`
 and `bytes`. Follow the [client signing contract](https://github.com/FyberLabs/s3r.ch/blob/master/lib/vault-api-contract.ts).
 The current owner key signs the compact JSON transcript using SociACL
 `signForumBytes`. Operations last up to 60 seconds. The body limit is 12 MiB.
+Each worker admits one upload per configured owner, up to four at a time.
+The upload deadline is ten seconds. Two backend slots are reserved for
+fully admitted operations.
 Writes carry up to 8 MiB of ciphertext in canonical base64 with its SHA-256
 digest in the operation. Reads send null bytes.
 
