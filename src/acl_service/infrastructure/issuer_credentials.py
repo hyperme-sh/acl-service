@@ -58,7 +58,7 @@ class IssuerCredentials:
 
     def __init__(self, tenant, source, policy_at):
         self.tenant, self.source, self.policy_at = tenant, source, policy_at
-        url = httpx.URL(os.getenv('HYPERMESH_PLANE_URL') or os.getenv('PLANE_SERVICE_URL') or '')
+        url = httpx.URL(os.getenv('PLANE_ACL_CREDENTIAL_ORIGIN') or os.getenv('HYPERMESH_PLANE_URL') or os.getenv('PLANE_SERVICE_URL') or '')
         token = os.getenv('PLANE_ACL_CREDENTIAL_TOKEN', '').strip()
         _require(token and url.scheme == 'https' and url.host and url.path == '/'
                  and not url.userinfo and not url.query and not url.fragment)

@@ -41,3 +41,6 @@ Only TEST can enable S3RCH_TEST_SQUAD_CREATION=true. The reserved scope is
 squad_ followed by lowercase SHA-256 hex of the enrolled SEA public key, an
 underscore and the same random 32 hex suffix as the owner-bound forum ID.
 The tenant and issuer are fixed. Existing explicit grants remain outside this namespace.
+
+PLANE_ACL_CREDENTIAL_ORIGIN can select a dedicated private HTTPS origin for
+credential reads and observations independently of the general Plane endpoint.
