@@ -44,3 +44,8 @@ The tenant and issuer are fixed. Existing explicit grants remain outside this na
 
 PLANE_ACL_CREDENTIAL_ORIGIN can select a dedicated private HTTPS origin for
 credential reads and observations independently of the general Plane endpoint.
+
+The TEST Keycloak mapper reaches /internal/issuer/credential on the internal
+TLS listener. Its dedicated API key selects only the test-s3rch-keycloak
+credential binding and pinned OIDC issuer. Browser tokens and cookies are
+rejected there. The public credential-source read still requires its normal scope.

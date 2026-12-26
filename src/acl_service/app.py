@@ -232,11 +232,12 @@ def create_app(
 
     from acl_service.interfaces.api.contact_routes import router as contact_router
     app.state.contact_bindings = MappingProxyType(dict(contact_bindings)) if contact_bindings is not None else None
-    from acl_service.interfaces.api.credential_routes import router as credential_router
+    from acl_service.interfaces.api.credential_routes import issuer_router, router as credential_router
     app.state.credential_bindings = MappingProxyType(dict(credential_bindings)) if credential_bindings is not None else None
     app.state.credential_slots = asyncio.Semaphore(2)
     app.state.browser_slots = asyncio.Semaphore(2)
     app.state.browser_limiter = TenantUserRateLimiter(per_minute=settings.acl_rate_limit_per_minute)
+    app.include_router(issuer_router)
     app.include_router(credential_router, prefix="/api/v1")
     from acl_service.interfaces.api.rotation_witness_routes import router as rotation_witness_router
     app.state.rotation_witness_bindings = MappingProxyType(dict(rotation_bindings)) if rotation_bindings is not None else None
