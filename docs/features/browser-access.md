@@ -33,3 +33,13 @@ operations stay unavailable to browser tokens. Enrolled readers may read
 public descriptors. Only the owner may read a contact vault or write either
 document. ACL verifies the existing signed contact format and confirms the
 revision and authority with Plane before returning data.
+
+## Staged TEST runtime
+
+With `PLANE_STARTUP_MODE=staged`, `S3RCH_TEST_SQUAD_CREATION=true` enables
+the private Keycloak credential lookup and browser Squad statement operations
+for the TEST issuer and tenant. Both use the same Plane credential binding.
+The browser still needs verified SEA claims and the operation's scope.
+The private lookup still requires its separate issuer credential.
+Staged mode refuses PostgreSQL bindings before opening settings, keeps
+general readiness false and leaves other ACL collections unavailable.

@@ -61,7 +61,7 @@ def _source(settings, policy):
         raise
 
 
-def load_credential_bindings(environ=None, *, source_factory=None):
+def load_credential_bindings(environ=None, *, source_factory=None, issuer_only=False):
     configured = (os.environ if environ is None else environ).get('SOCIACL_CREDENTIAL_BINDINGS_FILE')
     if configured is None:
         return None
@@ -105,6 +105,8 @@ def load_credential_bindings(environ=None, *, source_factory=None):
                     sources[key] = IssuerCredentials(*key, policy_reader(policy_file))
                 result[binding_key] = CredentialBinding(sources[key])
                 continue
+            if issuer_only:
+                raise ValueError('Staged Plane mode requires an issuer source')
             settings = read_postgres_settings(_path(row['postgresFile']), tenant)
             key = (settings.tenant, settings.source, settings.history_schema, settings.checkpoint_schema, settings.database_url)
             if key[:2] in policies and policies[key[:2]] != policy_file:

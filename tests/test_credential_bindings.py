@@ -53,3 +53,12 @@ def test_issuer_uses_plane_without_opening_a_database():
         loaded = load_credential_bindings({'SOCIACL_CREDENTIAL_BINDINGS_FILE': '/private/bindings'})
     assert loaded[(UUID(T), 'issuer')].source is adapter.return_value
     postgres.assert_not_called()
+
+
+def test_staged_binding_refuses_postgres_before_opening_settings():
+    row = dict(tenant=T, subject="issuer", postgresFile="/private/db", policyFile="/private/policy")
+    data = json.dumps(dict(version=1, bindings=[row])).encode()
+    with patch(P + "_private_file", return_value=BytesIO(data)), patch(P + "read_postgres_settings") as postgres:
+        with pytest.raises(ValueError, match="Invalid credential"):
+            load_credential_bindings({"SOCIACL_CREDENTIAL_BINDINGS_FILE": "/private/bindings"}, issuer_only=True)
+        postgres.assert_not_called()
