@@ -53,6 +53,13 @@ def _required(path):
     return None
 
 
+def _authorized(path, scopes):
+    if path == '/api/v1/acl/sociacl/vault':
+        # The signed action selects the narrower scope after body admission.
+        return bool(scopes & {'acl:vault:read', 'acl:vault:write'})
+    return _required(path) in scopes
+
+
 def _validate(request, claims, tenant, names):
     audience = claims.get('aud')
     scope = claims.get('scope')
@@ -68,7 +75,7 @@ def _validate(request, claims, tenant, names):
             or not isinstance(claims.get('sub'), str) or not claims['sub'].strip()
             or not all(isinstance(claims.get(k), str) and _KEY.fullmatch(claims[k])
                        for k in ('principal', 'currentKey'))
-            or _required(request.url.path) not in scopes
+            or not _authorized(request.url.path, scopes)
             or any(s.startswith('acl:') and s not in SCOPES for s in scopes)):
         raise HTTPException(403, 'Browser authority refused')
     return scopes
@@ -114,4 +121,5 @@ async def bind(request, claims):
             raise HTTPException(409, 'Browser authority changed') from None
         except (ValueError, RuntimeError, OSError, KeyError, TypeError, RecursionError):
             raise HTTPException(503, 'Browser authority unavailable') from None
+    request.state.refresh_browser = lambda: _resolve(binding.source, claims, tenant, scopes)
     return {**claims, **{name: raw for name in names}}
