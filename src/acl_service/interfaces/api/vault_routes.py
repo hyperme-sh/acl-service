@@ -38,6 +38,11 @@ def _policy(tenant):
 
 
 def _parse(data, browser, origin, owners):
+    # Only two objects and scalar fields are legal. Bound parser allocation
+    # before decoding the large ciphertext envelope. No field can contain
+    # a literal brace, bracket or comma.
+    if b'[' in data or data.count(b'{') != 2 or data.count(b',') != 11:
+        raise ValueError()
     body = json.loads(data.decode('utf-8'), object_pairs_hook=_unique)
     return admit(body, browser, origin, owners)
 

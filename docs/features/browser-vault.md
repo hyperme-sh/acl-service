@@ -1,5 +1,9 @@
 # Signed browser vault
 
+The [HM-041 Plane boundary](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md)
+applies to credential resolution. This endpoint implements the
+[Spanopticon signed vault contract](https://github.com/hyperme-sh/spanopticon/blob/main/docs/s3rch-interfaces.md#signed-vault).
+
 Send `POST /api/v1/acl/sociacl/vault` with [browser authentication](browser-access.md),
 the browser Origin and an application/json body containing exactly `op`, `sig`
 and `bytes`. Follow the [client signing contract](https://github.com/FyberLabs/s3r.ch/blob/master/lib/vault-api-contract.ts).

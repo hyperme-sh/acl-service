@@ -107,7 +107,7 @@ async def test_no_storage_on_invalid_signed_requests(vault):
                    dict(issuedAt=101), dict(id=OBJECT), dict(expected=REVISION),
                    dict(vaultId=REVISION, id=REVISION), dict(expiresAt=160)):
         assert (await vault.call(vault.sign('read', **change))).status_code in (400, 403)
-    for change in (dict(sig='a' * 128), dict(extra=True), dict(bytes='eA=='), dict(bytes=None)):
+    for change in (dict(sig='a' * 128), dict(extra=True), dict(bytes='eA=='), dict(bytes=None), dict(bytes=[0] * 10)):
         assert (await vault.call({**vault.sign('write'), **change})).status_code in (400, 403)
     assert (await vault.call(vault.sign('read'), origin='https://foreign.example')).status_code == 403
     assert (await vault.call(vault.sign('read'), **{'X-Tenant-ID': 'foreign'})).status_code == 403
