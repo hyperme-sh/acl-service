@@ -53,8 +53,11 @@ def _settings(browser, scope):
         prefix = 'squad_' + hashlib.sha256(owner.encode()).hexdigest() + '_'
         if (str(browser.tenant) != 'afee9b29-1706-5590-bbbf-e58df8945ac0'
                 or settings.keycloak_issuer != 'https://auth.test.hyperme.sh/realms/controlplane'
-                or not re.fullmatch(prefix + '[0-9a-f]{32}', scope)):
+                or not re.fullmatch('squad_[0-9a-f]{64}_[0-9a-f]{32}', scope)):
             raise HTTPException(403, 'Invalid TEST squad grant')
+        if not scope.startswith(prefix):
+            # Resolve a potential contributor only against the checkpointed document.
+            return None, 'https://test.s3r.ch'
         key = base64.urlsafe_b64decode(owner.replace('.', '')).hex()
         return 'forum_p_' + key + '_' + scope[-32:], 'https://test.s3r.ch'
     try:
@@ -86,8 +89,15 @@ def binding(browser, scope):
 
     forum, audience = _settings(browser, scope)
     source = BrowserGraph(browser, scope, forum, audience, 'rows')
-    delegation = BrowserGraph(browser, scope, forum, audience, 'delegationRows')
+    delegation = BrowserGraph(browser, scope, forum, audience, 'delegationRows') if forum else None
     return StatementBinding(scope, source, delegation_source=delegation, owner_chain_snapshot=True)
+
+
+def _protected_forum(forum, scope):
+    _require(isinstance(forum, str) and re.fullmatch('forum_p_[a-f0-9]{192}_[a-f0-9]{32}', forum))
+    raw = bytes.fromhex(forum[8:200])
+    owner = '.'.join(base64.urlsafe_b64encode(part).decode() for part in (raw[:48], raw[48:]))
+    _require(scope == 'squad_' + hashlib.sha256(owner.encode()).hexdigest() + '_' + forum[-32:])
 
 
 def _decode(row, forum, at):
@@ -95,7 +105,7 @@ def _decode(row, forum, at):
     nonce = base64.b64decode(row['nonce'], validate=True)
     _require(len(raw) <= MAX_BYTES and len(nonce) == 32)
     doc = json.loads(raw.decode(), object_pairs_hook=_unique)
-    _require(type(doc) is dict and doc.get('forum') == forum and doc.get('rotationMode') == 'owner-chain'
+    _require(type(doc) is dict and (forum is None or doc.get('forum') == forum) and doc.get('rotationMode') == 'owner-chain'
              and type(doc.get('policyUntil')) is int and at < doc['policyUntil']
              and type(doc.get('rows')) is list and type(doc.get('delegationRows', [])) is list)
     _require(type(row['revision']) is int and 0 <= row['revision'] <= 2**53 - 1)
@@ -113,7 +123,7 @@ def _decode(row, forum, at):
 class BrowserGraph:
     browser: object
     scope: str
-    forum: str
+    forum: str | None
     audience: str
     row_field: str
     production_ready = True
@@ -154,7 +164,9 @@ class BrowserGraph:
             from delegation_source import DelegationSource
             return DelegationSource._verify(self, accounts, doc, at, rows, True)
         from statement_source import StatementSource
-        return StatementSource._verify_statement_graph(self, accounts, doc, at, rows, True)
+        return StatementSource._verify_statement_graph(
+            self, accounts, doc, at, rows, True,
+            reader=self.browser.principal if self.forum is None else None)
 
     def _advance(self, accounts, doc, at, floors):
         resolution = self._resolution(accounts, doc, at, floors)
@@ -206,7 +218,7 @@ class BrowserGraph:
     def owner_change(self, operation, body, cancel):
         rows = body['rows']
         owner = self.browser.principal
-        _require(self.row_field == 'rows' and type(rows) is list and 1 <= len(rows) <= 65
+        _require(self.forum is not None and self.row_field == 'rows' and type(rows) is list and 1 <= len(rows) <= 65
                  and len(_encoded(rows)) <= 65536 and all(type(r) is dict and type(r.get('record')) is dict for r in rows)
                  and rows[0].get('kind') == 'owner-rotate' and rows[0]['record'].get('principal') == owner
                  and all(r.get('kind') in ('object', 'see', 'post') and r['record'].get('owner') == owner
@@ -242,6 +254,8 @@ class BrowserGraph:
         if row.get('scope') != scope or row.get('authorityDigest') != self.browser.authority_digest:
             raise HistoryConflict('forum authority changed')
         doc, raw, nonce = _decode(row, self.forum, at)
+        if self.forum is None:
+            _protected_forum(doc.get('forum'), self.scope)
         _require(doc.get('policy') == self.browser.trust)
         fence = self._fence(row, at, raw, nonce)
         if rows and not hmac.compare_digest(fence, expected):

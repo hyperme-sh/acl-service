@@ -49,3 +49,8 @@ The TEST Keycloak mapper reaches /internal/issuer/credential on the internal
 TLS listener. Its dedicated API key selects only the test-s3rch-keycloak
 credential binding and pinned OIDC issuer. Browser tokens and cookies are
 rejected there. The public credential-source read still requires its normal scope.
+
+For an existing TEST Squad a different principal needs a current owner-signed
+see grant to read and a post grant as well to append. ACL derives the creator
+from the protected forum and checks the scope before admission. These grants
+cannot create, rotate or access delegation operations.

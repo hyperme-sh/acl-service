@@ -110,6 +110,12 @@ export function statementGraph(accounts, contextFor, now, graph) {
     if (principal === forumOwner) return true;
     return latest(kind, graph.forum, principal, owner);
   };
+  if (graph.browserReader !== undefined) {
+    requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
+    if (!allowed('see', graph.browserReader, forumOwner) ||
+        (proposed.length && !allowed('post', graph.browserReader, forumOwner)))
+      throw Error('contributor-forum-access-refused');
+  }
   if (graph.publicationPrincipal !== undefined) {
     requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
     if (!allowed('see', graph.publicationPrincipal, forumOwner) ||
