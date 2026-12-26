@@ -28,6 +28,7 @@ class Browser:
     policy: dict
     policy_at: object
     expires: int
+    credentials: object = None
 
     @property
     def trust(self):
@@ -45,6 +46,8 @@ def _required(path):
     route = path[len(prefix):]
     if route in ('contacts/config', 'contacts/read', 'contacts/write'):
         return 'acl:contacts:' + ('write' if route.endswith('/write') else 'read')
+    if re.fullmatch(r'statements/[A-Za-z0-9_-]{1,128}/(create|rotate)', route):
+        return 'acl:statements:write'
     graph = re.fullmatch(r'(statements|delegations)/[A-Za-z0-9_-]{1,128}/(snapshot|append)', route)
     if graph:
         return f'acl:{graph[1]}:' + ('write' if graph[2] == 'append' else 'read')
@@ -82,7 +85,7 @@ def _resolve(source, claims, tenant, scopes):
             or projection['tenant'] != str(tenant) or projection['credential'] != credential):
         raise AdmissionRejected('Browser authority refused')
     browser = Browser(tenant, projection['source'], claims['sub'], claims['principal'], claims['currentKey'],
-                      scopes, digest, policy, source.policy_at, claims['exp'])
+                      scopes, digest, policy, source.policy_at, claims['exp'], source)
     browser.guard(at)
     return browser
 

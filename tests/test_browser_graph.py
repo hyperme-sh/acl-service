@@ -123,3 +123,31 @@ def test_conflicts_and_foreign_authority_refuse(journal, monkeypatch):
     with pytest.raises(AdmissionRejected):
         source.read(SCOPE, AT, Mock())
     assert all(operation == 'statements/read' for operation, _ in journal.calls)
+
+
+def test_create_binds_owner_and_initializes_once(journal, monkeypatch):
+    browser = journal.browser
+    browser.policy = {'until': AT + 60}
+    browser.credentials = Mock()
+    browser.credentials._request.return_value = dict(authorityDigest=journal.digest, accounts=[])
+    source = journal.binding.source
+    rotation = dict(principal=OWNER, seq=1, prevKey=OWNER, nextKey=OTHER, prevId='0'*64, issuedAt=AT)
+    ownership = dict(object=source.forum, owner=OWNER, issuedAt=AT)
+    rows = [dict(kind='owner-rotate', record=rotation, soul=FLOOR['headId']),
+            dict(kind='object', record=ownership, soul=source.forum)]
+    body = dict(evaluatedAt=AT, forum=source.forum, rows=rows)
+    initialize = Mock(return_value=dict(authorityDigest=journal.digest, revision=0, floors={OWNER: FLOOR},
+                                        forum=source.forum, checkpoint='a'*64))
+    monkeypatch.setattr(graph.plane_journal, 'request', initialize)
+    monkeypatch.setattr(graph.BrowserGraph, '_owner_records', graph.BrowserGraph._verify)
+    for invalid in (body | {'forum': 'other'}, body | {'rows': rows[:1]},
+                    body | {'rows': [rows[0] | {'record': rotation | {'principal': OTHER}}, rows[1]]}):
+        with pytest.raises(AdmissionRejected):
+            source.owner_change('create', invalid, Mock())
+    initialize.assert_not_called()
+    assert source.owner_change('create', body, Mock())
+    initialize.assert_called_once()
+    assert initialize.call_args.args[0] == 'statements/initialize'
+    assert initialize.call_args.kwargs['ownership'] == ownership
+    with pytest.raises(HistoryConflict):
+        source.owner_change('rotate', dict(evaluatedAt=AT, rows=rows, fence='0'*64), Mock())

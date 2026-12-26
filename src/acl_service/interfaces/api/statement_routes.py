@@ -102,9 +102,10 @@ def _floor_request(body, *, advance, batch):
 
 async def graph_operation(scope, operation, request, tenant, user, *, namespace, permission_prefix):
     browser = getattr(request.state, "browser", None)
+    owner_change = browser is not None and namespace == "statement" and operation in ("create", "rotate")
     if browser is not None:
         from acl_service.infrastructure import browser_graph
-        if browser.tenant != tenant or browser.subject != user.sub or operation not in ("snapshot", "append"):
+        if browser.tenant != tenant or browser.subject != user.sub or (not owner_change and operation not in ("snapshot", "append")):
             raise HTTPException(403, "Statement source refused")
         binding = await asyncio.to_thread(browser_graph.binding, browser, scope)
         if namespace == "delegation":
@@ -141,7 +142,7 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
     test_squad = namespace == "statement" and operation == "test-squad-retirement"
     test_controller = namespace == "statement" and operation == "test-squad-controller"
     test_fixture = test_signup or signup_actor or test_squad or test_controller
-    if operation not in ("snapshot", "append") and not (publication or floor_operation or test_fixture or owner_resolution):
+    if operation not in ("snapshot", "append") and not (owner_change or publication or floor_operation or test_fixture or owner_resolution):
         raise HTTPException(404, "Unknown operation")
     permission = permission_prefix + ("read" if operation == "snapshot" or floor_read else "write")
     if test_fixture:
@@ -200,6 +201,8 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                         raise ValueError()
                 elif not test_fixture:
                     keys = {"evaluatedAt"} if operation == "snapshot" else {"evaluatedAt", "fence", "rows"}
+                    if operation == "create":
+                        keys = {"evaluatedAt", "forum", "rows"}
                     if not isinstance(body, dict) or set(body) != keys or type(body["evaluatedAt"]) is not int:
                         raise ValueError()
                     json.dumps(body, allow_nan=False)
@@ -232,6 +235,9 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                     binding.source.resolve_owner_chain, scope, body["evaluatedAt"], body["key"],
                     binding.owner_chain_floors, guard))
                 result = await asyncio.shield(work)
+            elif owner_change:
+                work = asyncio.create_task(asyncio.to_thread(binding.source.owner_change, operation, body, guard))
+                result = {"ok": await asyncio.shield(work)}
             elif operation == "snapshot":
                 options = {"owner_chain": True} if binding.owner_chain_snapshot else {}
                 work = asyncio.create_task(asyncio.to_thread(

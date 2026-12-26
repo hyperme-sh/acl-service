@@ -45,7 +45,7 @@ def request(operation, context, **values):
     family, _, action = operation.partition('/')
     if operation == 'media/catalog':
         selectors = ()
-    elif family in _SELECTORS and action in ('read', 'commit'):
+    elif operation == 'statements/initialize' or (family in _SELECTORS and action in ('read', 'commit')):
         selectors = _SELECTORS[family]
     else:
         raise RuntimeError('Unknown ACL journal operation')
