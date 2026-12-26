@@ -59,9 +59,7 @@ def unavailable(response):
     assert response.headers['cache-control'] == 'no-store'
 
 
-def test_disabled_route_needs_no_tenant_session_or_database(monkeypatch):
-    import acl_service.middleware as middleware
-    monkeypatch.setattr(middleware, 'get_session_maker', lambda: pytest.fail('tenant DB accessed'))
+def test_disabled_route_needs_no_tenant_session_or_database():
     assert load_publication({}) is None
     response = client(None, None).get(PUBLIC_POLICY_PATH)
     assert response.status_code == 404
@@ -228,7 +226,7 @@ def test_incomplete_configuration_stops_app_before_engines_start(monkeypatch):
     app_module = importlib.import_module('acl_service.app')
     for name in CONFIG_NAMES: monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(CONFIG_NAMES[3], AUDIENCE)
-    monkeypatch.setattr(app_module, 'create_async_engine', lambda *a, **kw: pytest.fail('DB opened'))
+    monkeypatch.setattr(app_module, 'create_engine', lambda *a, **kw: pytest.fail('DB opened'))
     with pytest.raises(RuntimeError, match='^Invalid witness policy publication configuration$'):
         with TestClient(create_app(test_event_sink=[])):
             pytest.fail('startup succeeded')

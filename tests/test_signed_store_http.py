@@ -18,7 +18,8 @@ def test_signed_store_checks_tenant_without_database(monkeypatch, kind):
     from auth_service.schemas import AuthMeResponse
     from fastapi.testclient import TestClient
 
-    from acl_service import deps, middleware
+    from acl_service import deps
+    from api.infrastructure.persistence import db_session
     from acl_service.app import create_app
     from acl_service.interfaces.api.signed_store_routes import SignedStoreBinding
 
@@ -31,7 +32,7 @@ def test_signed_store_checks_tenant_without_database(monkeypatch, kind):
     app.state.rate_limiter = Mock()
     app.dependency_overrides[deps.get_current_tenant_from_token] = lambda: tenant
     app.dependency_overrides[deps.get_current_user] = lambda: user
-    monkeypatch.setattr(middleware, "get_session_maker", lambda: pytest.fail("unexpected tenant session"))
+    monkeypatch.setattr(db_session, "get_session_maker", lambda: pytest.fail("unexpected tenant session"))
     client = TestClient(app)
     base = f"/api/v1/acl/sociacl/keyring/{kind}"
     headers = {"X-Tenant-ID": str(tenant)}
@@ -44,13 +45,3 @@ def test_signed_store_checks_tenant_without_database(monkeypatch, kind):
     assert client.post(base + "/operations", headers=headers, json={}).json() == {"generation": 2}
     writer.read_store_row.assert_called_once_with("principal", kind, "key")
     writer.apply_store_operation.assert_called_once_with("principal", kind, {})
-
-
-@pytest.mark.parametrize("method,suffix", [
-    ("POST", "recovery/rows/key"), ("GET", "wraps/operations"),
-    ("GET", "recovery/rows/key/extra"), ("POST", "other/operations"),
-])
-def test_only_signed_store_routes_skip_session(method, suffix):
-    from acl_service.middleware import is_keyring_operation
-
-    assert not is_keyring_operation("/api/v1/acl/sociacl/keyring/" + suffix, method)

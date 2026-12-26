@@ -106,13 +106,9 @@ async def test_startup_owns_sources_and_cleans_up_on_configuration_refusal(monke
     from unittest.mock import AsyncMock
     import acl_service.app as app_module
     import acl_service.infrastructure.witness_policy_repo as policy_repo
-    async_engine=SimpleNamespace(dispose=AsyncMock())
     sync_engine=Mock()
     consumer=SimpleNamespace(start=AsyncMock(),stop=AsyncMock())
-    monkeypatch.setattr(app_module,'create_async_engine',lambda *_:async_engine)
     monkeypatch.setattr(app_module,'create_engine',lambda *a,**k:sync_engine)
-    monkeypatch.setattr(app_module,'async_sessionmaker',Mock())
-    monkeypatch.setattr(app_module,'configure_session_maker',Mock())
     monkeypatch.setattr(app_module,'configure_logging',Mock())
     monkeypatch.setattr(app_module,'load_publication',lambda:None)
     monkeypatch.setattr(app_module,'build_user_created_consumer',lambda *_:consumer)
@@ -133,8 +129,9 @@ async def test_startup_owns_sources_and_cleans_up_on_configuration_refusal(monke
             assert app.state.rotation_witness_bindings[(UUID(TENANT),'owner')].source is source
         source.store.close.assert_called_once()
         assert app.state.rotation_witness_bindings is None
+    assert not hasattr(app.state, "async_engine")
     loader.assert_called_once_with(policy)
-    consumer.stop.assert_awaited_once();sync_engine.dispose.assert_called_once();async_engine.dispose.assert_awaited_once()
+    consumer.stop.assert_awaited_once();sync_engine.dispose.assert_called_once()
 
 
 def test_publication_flag_is_explicit_and_default_off():

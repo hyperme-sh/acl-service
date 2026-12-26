@@ -9,18 +9,15 @@ from uuid import UUID
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy import create_engine
 
 from controlplane_api.exceptions import ForbiddenException, UnauthorizedException
 from controlplane_api.logging import configure_logging
 from controlplane_api.utils import get_logger
 from controlplane_api.config import settings
-from api.infrastructure.persistence.db_session import configure_session_maker
 from controlplane_api.service_cors import add_optional_service_cors
 from controlplane_api.health import router as health_router
 from controlplane_api.version import router as version_router
-from controlplane_db.session import normalize_database_url
 
 from api.infrastructure.tenant_user_rate_limiter import TenantUserRateLimiter
 
@@ -33,7 +30,7 @@ from acl_service.infrastructure.share_repo import PostgresShareStore
 from acl_service.infrastructure.user_created_consumer import build_user_created_consumer
 from acl_service.interfaces.api.routes import router as acl_router
 from acl_service.interfaces.api.sociacl_routes import router as sociacl_router
-from acl_service.middleware import AclServiceDbMiddleware
+from acl_service.middleware import TenantHeaderMiddleware
 from acl_service.infrastructure.witness_policy_publication import load_publication
 from acl_service.interfaces.api.witness_policy_routes import router as witness_policy_router
 
@@ -120,10 +117,6 @@ def create_app(
     async def lifespan(app: FastAPI):
         configure_logging()
         app.state.witness_policy_publication = load_publication()
-        engine = create_async_engine(normalize_database_url(settings.database_url))
-        maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
-        configure_session_maker(maker)
-        app.state.async_engine = engine
         sync_eng = create_engine(sync_database_url(settings.database_url), pool_pre_ping=True)
         app.state.sync_engine = sync_eng
         app.state.network_history = load_network_history(sync_eng)
@@ -191,7 +184,6 @@ def create_app(
             if event_consumer is not None:
                 await event_consumer.stop()
             sync_eng.dispose()
-            await engine.dispose()
 
     app = FastAPI(
         lifespan=lifespan,
@@ -305,7 +297,7 @@ def create_app(
     app.include_router(media_group_router, prefix="/api/v1")
     app.include_router(contact_lane_router)
     app.include_router(first_contact_router)
-    app.add_middleware(AclServiceDbMiddleware)
+    app.add_middleware(TenantHeaderMiddleware)
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(version_router)
     from acl_service.interfaces.api.events import router as events_router
