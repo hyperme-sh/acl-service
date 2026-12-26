@@ -28,3 +28,35 @@ only as its verified principal. Statement and delegation fences differ.
 A write preserves previously admitted rotations and cancellations.
 Plane confirms the same authority, revision, checkpoint and floors before
 ACL returns a result. On conflict discard the decision and read again.
+
+### Owner operations
+
+Browser statement writers POST create with evaluatedAt, forum and two rows
+(sequence-one dual-signed rotation then ownership). ACL checks current credential
+history, native signatures and the resulting floor before private Plane initialization.
+Rotate requires evaluatedAt, the snapshot fence, the next rotation and optional
+re-signatures of existing authority. The guarded commit retains cancellations.
+
+Only TEST can enable S3RCH_TEST_SQUAD_CREATION=true. The reserved scope is
+squad_ followed by lowercase SHA-256 hex of the enrolled SEA public key, an
+underscore and the same random 32 hex suffix as the owner-bound forum ID.
+The tenant and issuer are fixed. Existing explicit grants remain outside this namespace.
+
+PLANE_ACL_CREDENTIAL_ORIGIN can select a dedicated private HTTPS origin for
+credential reads and observations independently of the general Plane endpoint.
+
+The TEST Keycloak mapper reaches /internal/issuer/credential on the internal
+TLS listener. Its dedicated API key selects only the test-s3rch-keycloak
+credential binding and pinned OIDC issuer. Browser tokens and cookies are
+rejected there. The public credential-source read still requires its normal scope.
+
+For an existing TEST Squad a different principal needs a current owner-signed
+see grant to read and a post grant as well to append. ACL derives the creator
+from the protected forum and checks the scope before admission. These grants
+cannot create, rotate or access delegation operations.
+
+With S3RCH_ACL_ENROLLMENT_ISSUER set, credential reads and observations use
+the indexed Auth account for the configured issuer, tenant, client and subject.
+The private Squad request also binds the authenticated reader and their current
+checkpoint. The append fence covers the protected journal and its signers.
+The verifier work limit applies to a single graph, independent of tenant size.

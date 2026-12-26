@@ -31,3 +31,14 @@ test('bound parent grants share the retained owner quota with child statements',
   assert.throws(() => enforceStatementQuota([...Array(126).fill(row()), ...grants], [row()], 'a', ['a', 'b'], 'forum_test'), /capacity/);
   assert.throws(() => enforceStatementQuota([], grants, 'a', ['a', 'b'], 'other_forum'), /invalid/);
 });
+
+test('equivalent current owner signature survives rotation but never overrides cancellation', async () => {
+  const { currentGrant } = await import('./statement-graph.mjs');
+  const grant = {owner:'alice', hamState:1, stated:1, from:1, until:9};
+  const old = {bytes:Buffer.from('a'), record:{...grant, issuedAt:1}};
+  const fresh = {bytes:Buffer.from('b'), record:{...grant, issuedAt:2}};
+  const verify = candidate => assert.equal(candidate, fresh);
+  assert.equal(currentGrant([old, fresh], verify, 3), true);
+  assert.equal(currentGrant([old, fresh], verify, 9), false);
+  assert.equal(currentGrant([old, fresh, {record:{...grant, stated:0}}], verify, 3), false);
+});

@@ -123,3 +123,59 @@ def test_conflicts_and_foreign_authority_refuse(journal, monkeypatch):
     with pytest.raises(AdmissionRejected):
         source.read(SCOPE, AT, Mock())
     assert all(operation == 'statements/read' for operation, _ in journal.calls)
+
+
+def test_create_binds_owner_and_initializes_once(journal, monkeypatch):
+    browser = journal.browser
+    browser.policy = {'until': AT + 60}
+    browser.credentials = Mock()
+    browser.credentials._request.return_value = dict(authorityDigest=journal.digest, accounts=[])
+    source = journal.binding.source
+    rotation = dict(principal=OWNER, seq=1, prevKey=OWNER, nextKey=OTHER, prevId='0'*64, issuedAt=AT)
+    ownership = dict(object=source.forum, owner=OWNER, issuedAt=AT)
+    rows = [dict(kind='owner-rotate', record=rotation, soul=FLOOR['headId']),
+            dict(kind='object', record=ownership, soul=source.forum)]
+    body = dict(evaluatedAt=AT, forum=source.forum, rows=rows)
+    initialize = Mock(return_value=dict(authorityDigest=journal.digest, revision=0, floors={OWNER: FLOOR},
+                                        forum=source.forum, checkpoint='a'*64))
+    monkeypatch.setattr(graph.plane_journal, 'request', initialize)
+    monkeypatch.setattr(graph.BrowserGraph, '_owner_records', graph.BrowserGraph._verify)
+    for invalid in (body | {'forum': 'other'}, body | {'rows': rows[:1]},
+                    body | {'rows': [rows[0] | {'record': rotation | {'principal': OTHER}}, rows[1]]}):
+        with pytest.raises(AdmissionRejected):
+            source.owner_change('create', invalid, Mock())
+    initialize.assert_not_called()
+    assert source.owner_change('create', body, Mock())
+    initialize.assert_called_once()
+    assert initialize.call_args.args[0] == 'statements/initialize'
+    assert initialize.call_args.kwargs['ownership'] == ownership
+    with pytest.raises(HistoryConflict):
+        source.owner_change('rotate', dict(evaluatedAt=AT, rows=rows, fence='0'*64), Mock())
+
+
+def test_existing_squad_is_bound_to_its_protected_creator(monkeypatch, journal):
+    from controlplane_api.config import settings
+    monkeypatch.setattr(settings, 'keycloak_issuer', 'https://auth.test.hyperme.sh/realms/controlplane')
+    monkeypatch.setenv('S3RCH_TEST_SQUAD_CREATION', 'true')
+    journal.browser.tenant = 'afee9b29-1706-5590-bbbf-e58df8945ac0'
+    scope = 'squad_' + hashlib.sha256(OWNER.encode()).hexdigest() + '_' + 'a'*32
+    forum = graph.binding(journal.browser, scope).source.forum
+    graph._protected_forum(forum, scope)
+    with pytest.raises(AdmissionRejected):
+        graph._protected_forum(forum, scope[:-1] + 'b')
+    journal.browser.principal = OTHER
+    reader = graph.binding(journal.browser, scope)
+    assert reader.source.forum is None and reader.delegation_source is None
+    with pytest.raises(AdmissionRejected):
+        reader.source.owner_change('rotate', dict(rows=[ROTATION], fence='0'*64), Mock())
+
+
+def test_indexed_enrollment_lookup(monkeypatch):
+    issuer = 'https://issuer.test'
+    monkeypatch.setenv('S3RCH_ACL_ENROLLMENT_ISSUER', issuer)
+    credential = dict(kind='oidc', tenant='tenant', iss=issuer, sub='alice')
+    expected = hashlib.sha256(b'["s3rch-sea-v1","tenant","https://issuer.test","s3rch-web","alice"]').hexdigest()
+    assert graph.enrollment_lookup(credential, 'tenant') == {'account': expected}
+    for changed in ({'iss': 'https://other.test'}, {'tenant': 'other'}, {'sub': ''}):
+        with pytest.raises(AdmissionRejected):
+            graph.enrollment_lookup(credential | changed, 'tenant')

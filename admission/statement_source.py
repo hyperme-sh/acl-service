@@ -145,7 +145,7 @@ class StatementSource:
         return self._verify_statement_graph(accounts, doc, at, candidates, statement_only, update)
 
     def _verify_statement_graph(
-        self, accounts, doc, at, candidates, statement_only, update=None, *, owner_resolution=None
+        self, accounts, doc, at, candidates, statement_only, update=None, *, owner_resolution=None, reader=None
     ):
         principal = next(iter(accounts))
         account = accounts[principal]
@@ -156,6 +156,7 @@ class StatementSource:
             graph={"forum": doc["forum"], "rows": doc["rows"], "candidates": candidates,
                    "rotationMode": doc.get("rotationMode", "witnessed"),
                    "statementOnly": statement_only, **({"forumUpdate": update} if update is not None else {}),
+                   **({"browserReader": reader} if reader is not None else {}),
                    **({"ownerResolution": owner_resolution} if owner_resolution is not None else {})}))
 
     @staticmethod

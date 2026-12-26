@@ -8,6 +8,20 @@ import {advanceOwnerChainFloor, ownerRotateId, parseOwnerRotate, resolveOwnerCha
   verifyOwnerSeeGrant, verifyOwnerPostGrant} from 'sociacl-ids/owner-chain';
 const take = result => { if (!result.ok) throw Error(result.reason); return result.value; };
 
+// Keep the original winning state, including cancellation precedence. Only
+// an equivalent grant signed by the current owner may replace a retired signature.
+export function currentGrant(eligible, verify, now) {
+  eligible.sort((a,b) => b.record.hamState-a.record.hamState || a.record.stated-b.record.stated || Buffer.compare(a.bytes,b.bytes));
+  const winner = eligible[0]?.record;
+  if (winner?.stated !== 1 || winner.from > now || winner.until <= now) return false;
+  return eligible.some(row => {
+    const grant = row.record;
+    if (grant.hamState !== winner.hamState || grant.stated !== winner.stated ||
+        grant.owner !== winner.owner || grant.from !== winner.from || grant.until !== winner.until) return false;
+    try { verify(row); return true; } catch { return false; }
+  });
+}
+
 export function ownerRotations(accounts, graph) {
   const byPrincipal = new Map();
   const retained = new Map();
@@ -88,17 +102,20 @@ export function statementGraph(accounts, contextFor, now, graph) {
   const latest = (kind, object, accessor, owner) => {
     const eligible = held.filter(row => row.kind === kind && row.record.object === object &&
       row.record.accessor === accessor && (owner === undefined || row.record.owner === owner));
-    eligible.sort((a,b) => b.record.hamState-a.record.hamState || a.record.stated-b.record.stated || Buffer.compare(a.bytes,b.bytes));
-    return eligible[0];
+    return currentGrant(eligible, verifyStatement, now);
   };
   const forumOwner = take(objectPrincipal(graph.forum));
   if (!accounts.has(forumOwner)) throw Error('unknown-forum-owner');
   const allowed = (kind, principal, owner) => {
     if (principal === forumOwner) return true;
-    const row = latest(kind, graph.forum, principal, owner);
-    if (!row || row.record.stated !== 1 || row.record.from > now || row.record.until <= now) return false;
-    verifyStatement(row); return true;
+    return latest(kind, graph.forum, principal, owner);
   };
+  if (graph.browserReader !== undefined) {
+    requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
+    if (!allowed('see', graph.browserReader, forumOwner) ||
+        (proposed.length && !allowed('post', graph.browserReader, forumOwner)))
+      throw Error('contributor-forum-access-refused');
+  }
   if (graph.publicationPrincipal !== undefined) {
     requireCurrentParentOwner(held, graph.forum, forumOwner, verifyStatement);
     if (!allowed('see', graph.publicationPrincipal, forumOwner) ||

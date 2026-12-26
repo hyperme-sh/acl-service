@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.infrastructure import plane_journal
 from acl_service.infrastructure.forum_owner_chain_floor import OwnerChainFloor, valid_floor_principal
-from acl_service.infrastructure.issuer_credentials import _accounts, _KEY
+from acl_service.infrastructure.issuer_credentials import _accounts, _KEY, enrollment_lookup
 from acl_service.infrastructure.statement_bindings import _path, _private_file, _unique
 
 CONFIG = 'S3RCH_ACL_FORUM_BINDINGS_FILE'
@@ -47,6 +47,19 @@ def _validate(row):
 
 
 def _settings(browser, scope):
+    if scope.startswith('squad_') and os.getenv('S3RCH_TEST_SQUAD_CREATION') == 'true':
+        from controlplane_api.config import settings
+        owner = browser.principal
+        prefix = 'squad_' + hashlib.sha256(owner.encode()).hexdigest() + '_'
+        if (str(browser.tenant) != 'afee9b29-1706-5590-bbbf-e58df8945ac0'
+                or settings.keycloak_issuer != 'https://auth.test.hyperme.sh/realms/controlplane'
+                or not re.fullmatch('squad_[0-9a-f]{64}_[0-9a-f]{32}', scope)):
+            raise HTTPException(403, 'Invalid TEST squad grant')
+        if not scope.startswith(prefix):
+            # Resolve a potential contributor only against the checkpointed document.
+            return None, 'https://test.s3r.ch'
+        key = base64.urlsafe_b64decode(owner.replace('.', '')).hex()
+        return 'forum_p_' + key + '_' + scope[-32:], 'https://test.s3r.ch'
     try:
         with _private_file(_path(os.environ.get(CONFIG))) as stream:
             data = stream.read(65537)
@@ -76,8 +89,15 @@ def binding(browser, scope):
 
     forum, audience = _settings(browser, scope)
     source = BrowserGraph(browser, scope, forum, audience, 'rows')
-    delegation = BrowserGraph(browser, scope, forum, audience, 'delegationRows')
+    delegation = BrowserGraph(browser, scope, forum, audience, 'delegationRows') if forum else None
     return StatementBinding(scope, source, delegation_source=delegation, owner_chain_snapshot=True)
+
+
+def _protected_forum(forum, scope):
+    _require(isinstance(forum, str) and re.fullmatch('forum_p_[a-f0-9]{192}_[a-f0-9]{32}', forum))
+    raw = bytes.fromhex(forum[8:200])
+    owner = '.'.join(base64.urlsafe_b64encode(part).decode() for part in (raw[:48], raw[48:]))
+    _require(scope == 'squad_' + hashlib.sha256(owner.encode()).hexdigest() + '_' + forum[-32:])
 
 
 def _decode(row, forum, at):
@@ -85,7 +105,7 @@ def _decode(row, forum, at):
     nonce = base64.b64decode(row['nonce'], validate=True)
     _require(len(raw) <= MAX_BYTES and len(nonce) == 32)
     doc = json.loads(raw.decode(), object_pairs_hook=_unique)
-    _require(type(doc) is dict and doc.get('forum') == forum and doc.get('rotationMode') == 'owner-chain'
+    _require(type(doc) is dict and (forum is None or doc.get('forum') == forum) and doc.get('rotationMode') == 'owner-chain'
              and type(doc.get('policyUntil')) is int and at < doc['policyUntil']
              and type(doc.get('rows')) is list and type(doc.get('delegationRows', [])) is list)
     _require(type(row['revision']) is int and 0 <= row['revision'] <= 2**53 - 1)
@@ -103,7 +123,7 @@ def _decode(row, forum, at):
 class BrowserGraph:
     browser: object
     scope: str
-    forum: str
+    forum: str | None
     audience: str
     row_field: str
     production_ready = True
@@ -131,16 +151,22 @@ class BrowserGraph:
 
     def _resolution(self, accounts, doc, at, floors):
         from statement_source import StatementSource
+        key = self.browser.current_key
+        for row in doc['rows']:
+            if row['kind'] == 'owner-rotate' and row['record']['principal'] == self.browser.principal:
+                key = row['record']['nextKey']
         return StatementSource._verify_statement_graph(
             self, accounts, doc, at, [], False,
-            owner_resolution={'key': self.browser.current_key, 'floors': floors})
+            owner_resolution={'key': key, 'floors': floors})
 
     def _verify(self, accounts, doc, at, rows):
         if self.row_field == 'delegationRows':
             from delegation_source import DelegationSource
             return DelegationSource._verify(self, accounts, doc, at, rows, True)
         from statement_source import StatementSource
-        return StatementSource._verify_statement_graph(self, accounts, doc, at, rows, True)
+        return StatementSource._verify_statement_graph(
+            self, accounts, doc, at, rows, True,
+            reader=self.browser.principal if self.forum is None else None)
 
     def _advance(self, accounts, doc, at, floors):
         resolution = self._resolution(accounts, doc, at, floors)
@@ -156,22 +182,115 @@ class BrowserGraph:
             _require(OwnerChainFloor.parse(floors[owner]).allows(after))
         return {owner: after.to_json()}
 
-    def _evaluate(self, scope, at, cancel, rows, expected):
+    def _reader(self):
+        if not self.scope.startswith('squad_') or not os.environ.get('S3RCH_ACL_ENROLLMENT_ISSUER'):
+            return {}
+        return dict(reader=self.browser.principal, readerDigest=self.browser.authority_digest)
+
+    def _initialize(self, context, rows, cancel):
+        owner = self.browser.principal
+        at = context['evaluatedAt']
+        rotation, ownership = rows
+        record = rotation['record']
+        _require(record['seq'] == 1 and record['prevKey'] == owner and record['prevId'] == '0' * 64
+                 and ownership['kind'] == 'object' and ownership['soul'] == self.forum
+                 and ownership['record']['object'] == self.forum
+                 and record['issuedAt'] <= ownership['record']['issuedAt'] <= at)
+        lookup = {}
+        if self._reader():
+            lookup = enrollment_lookup(dict(kind='oidc', iss=os.environ['S3RCH_ACL_ENROLLMENT_ISSUER'],
+                                            tenant=self.tenant, sub=self.browser.subject), self.tenant)
+        result = self.browser.credentials._request('read', context, **lookup)
+        digest = self.browser.authority_digest
+        if result['authorityDigest'] != digest:
+            raise HistoryConflict('credential changed')
+        accounts, observed = _accounts(result['accounts'])
+        _require(owner in accounts and not any(observed.values()))
+        doc = dict(forum=self.forum, rows=[], rotationMode='owner-chain',
+                   policy=self.browser.trust, policyUntil=self.browser.policy['until'])
+        verified = self._owner_records(accounts, doc, at, rows)
+        _require(verified['retainedRows'] == rows and verified['heads'] == {})
+        floors = self._advance(accounts, doc | {'rows': rows}, at, {})
+        self._guard(at, cancel)
+        saved = plane_journal.request('statements/initialize', context, authorityDigest=digest,
+                                      scope=self.scope, rotation=record, ownership=ownership['record'],
+                                      policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner], **self._reader())
+        _require(saved['authorityDigest'] == digest and saved['revision'] == 0 and saved['floors'] == floors
+                 and saved['forum'] == self.forum and re.fullmatch('[0-9a-f]{64}', saved['checkpoint']))
+        self._guard(at, cancel)
+        return True
+
+    def _owner_records(self, accounts, doc, at, rows):
+        from statement_source import StatementSource
+        return StatementSource._verify_statement_graph(self, accounts, doc, at, rows, False)
+
+    def owner_change(self, operation, body, cancel):
+        rows = body['rows']
+        owner = self.browser.principal
+        _require(self.forum is not None and self.row_field == 'rows' and type(rows) is list and 1 <= len(rows) <= 65
+                 and len(_encoded(rows)) <= 65536 and all(type(r) is dict and type(r.get('record')) is dict for r in rows)
+                 and rows[0].get('kind') == 'owner-rotate' and rows[0]['record'].get('principal') == owner
+                 and all(r.get('kind') in ('object', 'see', 'post') and r['record'].get('owner') == owner
+                         for r in rows[1:]))
+        fence = body.get('fence')
+        if operation == 'create':
+            _require(len(rows) == 2 and body['forum'] == self.forum)
+        else:
+            _require(operation == 'rotate' and isinstance(fence, str) and re.fullmatch('[0-9a-f]{64}', fence))
+        return self._operation(self.scope, body['evaluatedAt'], cancel, rows, fence, operation)
+
+    def _rotate(self, accounts, doc, at, rows, floors):
+        floor = floors[self.browser.principal]
+        record = rows[0]['record']
+        _require(record['seq'] == floor['headSeq'] + 1 and record['prevId'] == floor['headId'])
+        # Re-sign only existing authority. Keep all historic rows, including cancellations.
+        def authority(row):
+            return _encoded([row['kind'], row['soul'], {k: v for k, v in row['record'].items()
+                                                        if k not in ('sig', 'issuedAt')}])
+        held = {authority(r) for r in doc['rows'] if r['kind'] != 'owner-rotate'}
+        _require(all(authority(r) in held for r in rows[1:]))
+        verified = self._owner_records(accounts, doc, at, rows)
+        _require(len(verified['retainedRows']) == len(doc['rows']) + len(rows))
+        return verified
+
+    def _evaluate(self, scope, at, cancel, rows, expected, operation=None):
         _require(scope == self.scope and type(at) is int)
         self._guard(at, cancel)
         context = dict(tenant=self.tenant, source=self.browser.source, evaluatedAt=at)
-        row = plane_journal.request('statements/read', context, scope=scope)
-        if row.get('scope') != scope or row.get('authorityDigest') != self.browser.authority_digest:
+        if operation == 'create':
+            return self._initialize(context, rows, cancel)
+        reader = self._reader()
+        if (reader and operation is None and self.row_field == 'rows' and self.forum is not None
+                and len(rows) == 2 and {r['kind'] for r in rows} == {'see', 'post'}):
+            target = rows[0]['record'].get('accessor')
+            _require(isinstance(target, str) and _KEY.fullmatch(target) and target != self.browser.principal
+                     and all(r['record'].get('accessor') == target
+                             and r['record'].get('object') == self.forum for r in rows))
+            reader['grantTarget'] = target
+        row = plane_journal.request('statements/read', context, scope=scope, **reader)
+        if row.get('scope') != scope or (not reader and row.get('authorityDigest') != self.browser.authority_digest):
             raise HistoryConflict('forum authority changed')
         doc, raw, nonce = _decode(row, self.forum, at)
+        if self.forum is None:
+            _protected_forum(doc.get('forum'), self.scope)
         _require(doc.get('policy') == self.browser.trust)
         fence = self._fence(row, at, raw, nonce)
         if rows and not hmac.compare_digest(fence, expected):
             raise HistoryConflict('forum snapshot changed')
         accounts, observed = _accounts(row['accounts'])
         _require(self.browser.principal in accounts and not any(observed.values()))
+        if 'grantTarget' in reader:
+            proposed, seen = _accounts([row['grantAccount']])
+            _require(set(proposed) == {reader['grantTarget']} and not any(seen.values())
+                     and re.fullmatch('[0-9a-f]{64}', row['grantDigest']))
+            accounts.update(proposed)
+            reader['grantDigest'] = row['grantDigest']
         floors = self._advance(accounts, doc, at, row['floors'])
-        verified = self._verify(accounts, doc, at, rows)
+        if operation == 'rotate':
+            verified = self._rotate(accounts, doc, at, rows, floors)
+            floors = self._advance(accounts, doc | {'rows': verified['retainedRows']}, at, floors)
+        else:
+            verified = self._verify(accounts, doc, at, rows)
         snapshot = verified['snapshot']
         _require(verified['heads'] == {} and snapshot['completeThrough'] == at
                  and len(snapshot['rows']) <= 1024 and len(_encoded(snapshot)) <= MAX_BYTES)
@@ -185,7 +304,7 @@ class BrowserGraph:
                 _require(len(updated) <= MAX_BYTES)
                 changes['document'] = base64.b64encode(updated).decode()
         self._guard(at, cancel)
-        saved = plane_journal.request('statements/commit', context, **changes)
+        saved = plane_journal.request('statements/commit', context, **changes, **reader)
         revision = row['revision'] + int('document' in changes)
         inner = hashlib.sha256(_encoded(revision) + nonce + updated).digest()
         _require(saved.get('checkpoint') == hashlib.sha256(_encoded([self.tenant, scope]) + inner).hexdigest())
