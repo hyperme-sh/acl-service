@@ -235,6 +235,9 @@ def create_app(
     from acl_service.interfaces.api.credential_routes import router as credential_router
     app.state.credential_bindings = MappingProxyType(dict(credential_bindings)) if credential_bindings is not None else None
     app.state.credential_slots = asyncio.Semaphore(2)
+    from acl_service.interfaces.api.vault_routes import router as vault_router
+    app.state.vault_slots = asyncio.Semaphore(2)
+    app.include_router(vault_router, prefix='/api/v1')
     app.state.browser_slots = asyncio.Semaphore(2)
     app.state.browser_limiter = TenantUserRateLimiter(per_minute=settings.acl_rate_limit_per_minute)
     app.include_router(credential_router, prefix="/api/v1")
