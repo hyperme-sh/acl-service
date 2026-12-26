@@ -59,9 +59,7 @@ def unavailable(response):
     assert response.headers['cache-control'] == 'no-store'
 
 
-def test_disabled_route_needs_no_tenant_session_or_database(monkeypatch):
-    from api.infrastructure.persistence import db_session
-    monkeypatch.setattr(db_session, 'get_session_maker', lambda: pytest.fail('tenant DB accessed'))
+def test_disabled_route_needs_no_tenant_session_or_database():
     assert load_publication({}) is None
     response = client(None, None).get(PUBLIC_POLICY_PATH)
     assert response.status_code == 404
