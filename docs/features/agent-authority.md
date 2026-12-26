@@ -1,0 +1,23 @@
+# Current Squad agent authority
+
+[Auth](https://github.com/hyperme-sh/auth-service/issues/173) POSTs
+`{forum, delegationId}` to `/api/v1/acl/sociacl/agent-authority/read`.
+Use the existing tenant API key exchange through Edge. Require
+`acl:delegations:read`, the exact `S3RCH_AGENT_ACL_SUBJECT` and
+`S3RCH_SPANOPTICON_TENANT_ID`. No browser or agent calls this operation.
+
+Configure the existing [issuer binding](issuer-credentials.md) through
+`S3RCH_ACL_ISSUER_SUBJECT` for its protected source and trust policy.
+Keep the Auth caller distinct from the issuer. Set `S3RCH_AGENT_FORUM_SCOPE`,
+`S3RCH_AGENT_PARENT_FORUM` and `S3RCH_AGENT_AUDIENCE` to the provisioned
+owner-chain journal, its parent forum ID and canonical HTTPS site origin.
+
+Read and confirm through [Plane](https://github.com/hyperme-sh/plane/pull/63)
+using the [journal settings](browser-access.md). Verify the current forum
+owner, audience, signed delegation, cancellations and owner floors in the
+evaluation second. A standalone agent key requires no new enrollment.
+Each lookup returns version 1, tenant, source, scope, audience, evaluatedAt,
+forum, delegationId, principal, agent, scopes and expiresAt. Auth must
+still verify possession and consume the single-use challenge in Storage.
+Do not release a credential after an error or authorize object access
+with the delegating owner's permissions.

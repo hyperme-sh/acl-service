@@ -1,0 +1,83 @@
+"""Narrow service projection from the protected Plane statement journal."""
+from dataclasses import dataclass
+import json
+import os
+import re
+import time
+
+from acl_service.domain.history_store import HistoryConflict
+from acl_service.infrastructure import plane_journal
+from acl_service.infrastructure.browser_graph import _decode, _require
+from acl_service.infrastructure.issuer_credentials import IssuerCredentials, _accounts
+from acl_service.infrastructure.statement_bindings import _unique
+
+FORUM = re.compile(r"forum_p_[0-9a-f]{192}_[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class Binding:
+    issuer: IssuerCredentials
+    scope: str
+    parent: str
+    audience: str
+
+
+def binding(bindings, tenant, subject):
+    expected = os.getenv("S3RCH_AGENT_ACL_SUBJECT")
+    origin = os.getenv("S3RCH_AGENT_AUDIENCE")
+    scope = os.getenv("S3RCH_AGENT_FORUM_SCOPE", "")
+    parent = os.getenv("S3RCH_AGENT_PARENT_FORUM", "")
+    issuer = os.getenv("S3RCH_ACL_ISSUER_SUBJECT")
+    if (not expected or not issuer or expected == issuer or not FORUM.fullmatch(parent)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", scope)
+            or origin not in ("https://s3r.ch", "https://www.s3r.ch", "https://test.s3r.ch")):
+        raise RuntimeError("Agent authority unavailable")
+    _require(subject == expected and str(tenant) == os.getenv("S3RCH_SPANOPTICON_TENANT_ID"))
+    entry = (bindings or {}).get((tenant, issuer))
+    if not entry or not isinstance(entry.source, IssuerCredentials) or entry.source.tenant != str(tenant):
+        raise RuntimeError("Agent authority unavailable")
+    return Binding(entry.source, scope, parent, origin)
+
+
+def _verify(accounts, doc, at, audience, selector, floors):
+    from history_admission import HistoryAdmission, _record, _peer_inputs
+    owner = next(iter(accounts))
+    account = accounts[owner]
+    verifier = HistoryAdmission(None, grant_for=lambda _: None, trust_at=lambda _: doc["policy"])
+    graph = dict(audience=audience, forum=doc["forum"], statements=doc["rows"], candidates=[],
+                 rows=doc.get("delegationRows", []), agentRequest=dict(selector, floors=floors))
+    return json.loads(verifier._run_verifier(owner, at, genesis=_record(account.genesis),
+        entries=[_record(entry) for entry in account.entries], peers=_peer_inputs(owner, accounts),
+        agentGraph=graph), object_pairs_hook=_unique)
+
+
+def resolve(config, selector, cancel):
+    at = int(time.time())
+    issuer = config.issuer
+    policy = issuer.policy_at(at)
+    context = dict(tenant=issuer.tenant, source=issuer.source, evaluatedAt=at)
+
+    def guard():
+        cancel()
+        if issuer.policy_at(at) != policy or int(time.time()) != at:
+            raise HistoryConflict("Agent authority changed")
+
+    guard()
+    row = plane_journal.request("statements/read", context, scope=config.scope)
+    doc, _, _ = _decode(row, config.parent, at)
+    _require(doc["policy"] == policy["trust"])
+    accounts, observed = _accounts(row["accounts"])
+    _require(not any(observed.values()))
+    guard()
+    projection = _verify(accounts, doc, at, config.audience, selector, row["floors"])
+    grant, advanced = projection["grant"], projection["floors"]
+    _require(set(grant) == {"principal", "agent", "scopes", "expiresAt"} and grant["expiresAt"] > at)
+    guard()
+    saved = plane_journal.request("statements/commit", context, scope=config.scope,
+        expectedRevision=row["revision"], expectedCheckpoint=row["checkpoint"],
+        expectedFloors=row["floors"], floors=advanced, authorityDigest=row["authorityDigest"])
+    if (any(saved.get(k) != row[k] for k in ("revision", "checkpoint", "authorityDigest"))
+            or saved.get("floors") != row["floors"] | advanced):
+        raise HistoryConflict("Agent authority changed")
+    guard()
+    return dict(version=1, **context, scope=config.scope, audience=config.audience, **selector, **grant)

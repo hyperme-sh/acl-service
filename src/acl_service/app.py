@@ -270,6 +270,9 @@ def create_app(
     # Both sources share the same bounded worker budget.
     app.state.delegation_slots = app.state.statement_slots
     app.include_router(delegation_router, prefix="/api/v1")
+    from acl_service.interfaces.api.agent_authority_routes import router as agent_authority_router
+    app.state.agent_authority_slots = asyncio.Semaphore(2)
+    app.include_router(agent_authority_router, prefix="/api/v1")
     app.state.private_wrap_bindings = MappingProxyType(dict(private_wrap_bindings)) if private_wrap_bindings is not None else None
     app.state.private_wrap_slots = asyncio.Semaphore(2)
     app.state.private_wrap_body_slots = {key: asyncio.Semaphore(1) for key in (private_wrap_bindings or {})}
