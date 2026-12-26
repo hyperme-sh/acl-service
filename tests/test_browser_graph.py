@@ -168,3 +168,14 @@ def test_existing_squad_is_bound_to_its_protected_creator(monkeypatch, journal):
     assert reader.source.forum is None and reader.delegation_source is None
     with pytest.raises(AdmissionRejected):
         reader.source.owner_change('rotate', dict(rows=[ROTATION], fence='0'*64), Mock())
+
+
+def test_indexed_enrollment_lookup(monkeypatch):
+    issuer = 'https://issuer.test'
+    monkeypatch.setenv('S3RCH_ACL_ENROLLMENT_ISSUER', issuer)
+    credential = dict(kind='oidc', tenant='tenant', iss=issuer, sub='alice')
+    expected = hashlib.sha256(b'["s3rch-sea-v1","tenant","https://issuer.test","s3rch-web","alice"]').hexdigest()
+    assert graph.enrollment_lookup(credential, 'tenant') == {'account': expected}
+    for changed in ({'iss': 'https://other.test'}, {'tenant': 'other'}, {'sub': ''}):
+        with pytest.raises(AdmissionRejected):
+            graph.enrollment_lookup(credential | changed, 'tenant')

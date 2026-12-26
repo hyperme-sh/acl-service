@@ -54,3 +54,9 @@ For an existing TEST Squad a different principal needs a current owner-signed
 see grant to read and a post grant as well to append. ACL derives the creator
 from the protected forum and checks the scope before admission. These grants
 cannot create, rotate or access delegation operations.
+
+With S3RCH_ACL_ENROLLMENT_ISSUER set, credential reads and observations use
+the indexed Auth account for the configured issuer, tenant, client and subject.
+The private Squad request also binds the authenticated reader and their current
+checkpoint. The append fence covers the protected journal and its signers.
+The verifier work limit applies to a single graph, independent of tenant size.

@@ -1,5 +1,6 @@
 """Resolve one issuer credential against a complete, fenced Plane domain."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -53,6 +54,18 @@ def _resolve(accounts, credential, at, trust):
         object_pairs_hook=_unique)
 
 
+def enrollment_lookup(credential, tenant):
+    """Use Auth's exact issuer account index. Never accept a browser-selected partition."""
+    issuer = os.environ.get('S3RCH_ACL_ENROLLMENT_ISSUER')
+    if not issuer:
+        return {}
+    _require(isinstance(credential, dict) and credential.get('kind') == 'oidc'
+             and credential.get('iss') == issuer and credential.get('tenant') == tenant
+             and isinstance(credential.get('sub'), str) and credential['sub'])
+    fields = ['s3rch-sea-v1', tenant, issuer, 's3rch-web', credential['sub']]
+    return {'account': hashlib.sha256(json.dumps(fields, separators=(',', ':')).encode()).hexdigest()}
+
+
 class IssuerCredentials:
     production_ready = True
 
@@ -101,7 +114,8 @@ class IssuerCredentials:
 
         scope = dict(tenant=self.tenant, source=self.source, evaluatedAt=at)
         guard()
-        result = self._request('read', scope)
+        lookup = enrollment_lookup(credential, self.tenant)
+        result = self._request('read', scope, **lookup)
         guard()
         accounts, floors = _accounts(result.get('accounts'))
         claims = _resolve(accounts, credential, at, policy['trust'])
@@ -112,7 +126,7 @@ class IssuerCredentials:
         _require(isinstance(claims['principal'], str) and claims['principal'] in accounts)
         _require(isinstance(claims['currentKey'], str) and _KEY.fullmatch(claims['currentKey']))
         guard()
-        observed = self._request('observe', scope, authorityDigest=result['authorityDigest'], heads=heads)
+        observed = self._request('observe', scope, authorityDigest=result['authorityDigest'], heads=heads, **lookup)
         guard()
         return dict(version=1, **scope, credential=credential,
                     principal=claims['principal'], currentKey=claims['currentKey']), observed['authorityDigest'], policy

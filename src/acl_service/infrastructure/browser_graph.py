@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from acl_service.domain.history_store import AdmissionRejected, HistoryConflict
 from acl_service.infrastructure import plane_journal
 from acl_service.infrastructure.forum_owner_chain_floor import OwnerChainFloor, valid_floor_principal
-from acl_service.infrastructure.issuer_credentials import _accounts, _KEY
+from acl_service.infrastructure.issuer_credentials import _accounts, _KEY, enrollment_lookup
 from acl_service.infrastructure.statement_bindings import _path, _private_file, _unique
 
 CONFIG = 'S3RCH_ACL_FORUM_BINDINGS_FILE'
@@ -182,6 +182,11 @@ class BrowserGraph:
             _require(OwnerChainFloor.parse(floors[owner]).allows(after))
         return {owner: after.to_json()}
 
+    def _reader(self):
+        if not self.scope.startswith('squad_') or not os.environ.get('S3RCH_ACL_ENROLLMENT_ISSUER'):
+            return {}
+        return dict(reader=self.browser.principal, readerDigest=self.browser.authority_digest)
+
     def _initialize(self, context, rows, cancel):
         owner = self.browser.principal
         at = context['evaluatedAt']
@@ -191,7 +196,11 @@ class BrowserGraph:
                  and ownership['kind'] == 'object' and ownership['soul'] == self.forum
                  and ownership['record']['object'] == self.forum
                  and record['issuedAt'] <= ownership['record']['issuedAt'] <= at)
-        result = self.browser.credentials._request('read', context)
+        lookup = {}
+        if self._reader():
+            lookup = enrollment_lookup(dict(kind='oidc', iss=os.environ['S3RCH_ACL_ENROLLMENT_ISSUER'],
+                                            tenant=self.tenant, sub=self.browser.subject), self.tenant)
+        result = self.browser.credentials._request('read', context, **lookup)
         digest = self.browser.authority_digest
         if result['authorityDigest'] != digest:
             raise HistoryConflict('credential changed')
@@ -205,7 +214,7 @@ class BrowserGraph:
         self._guard(at, cancel)
         saved = plane_journal.request('statements/initialize', context, authorityDigest=digest,
                                       scope=self.scope, rotation=record, ownership=ownership['record'],
-                                      policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner])
+                                      policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner], **self._reader())
         _require(saved['authorityDigest'] == digest and saved['revision'] == 0 and saved['floors'] == floors
                  and saved['forum'] == self.forum and re.fullmatch('[0-9a-f]{64}', saved['checkpoint']))
         self._guard(at, cancel)
@@ -250,8 +259,9 @@ class BrowserGraph:
         context = dict(tenant=self.tenant, source=self.browser.source, evaluatedAt=at)
         if operation == 'create':
             return self._initialize(context, rows, cancel)
-        row = plane_journal.request('statements/read', context, scope=scope)
-        if row.get('scope') != scope or row.get('authorityDigest') != self.browser.authority_digest:
+        reader = self._reader()
+        row = plane_journal.request('statements/read', context, scope=scope, **reader)
+        if row.get('scope') != scope or (not reader and row.get('authorityDigest') != self.browser.authority_digest):
             raise HistoryConflict('forum authority changed')
         doc, raw, nonce = _decode(row, self.forum, at)
         if self.forum is None:
@@ -281,7 +291,7 @@ class BrowserGraph:
                 _require(len(updated) <= MAX_BYTES)
                 changes['document'] = base64.b64encode(updated).decode()
         self._guard(at, cancel)
-        saved = plane_journal.request('statements/commit', context, **changes)
+        saved = plane_journal.request('statements/commit', context, **changes, **reader)
         revision = row['revision'] + int('document' in changes)
         inner = hashlib.sha256(_encoded(revision) + nonce + updated).digest()
         _require(saved.get('checkpoint') == hashlib.sha256(_encoded([self.tenant, scope]) + inner).hexdigest())
