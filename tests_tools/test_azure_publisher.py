@@ -26,20 +26,21 @@ skopeo() {
   case "$1" in
     login) cat >/dev/null ;;
     inspect)
-      if [[ "$2" == --config ]]; then printf config; return; fi
+      if [[ "$target" == docker-archive:* ]]; then printf config; return; fi
       if [[ "${!#}" == *:v* && ! -f "$RUNNER_TEMP/${target//\//_}" ]]; then
         if [[ "$LOOKUP" == missing || "$LOOKUP" == mismatch || "$target" == *:v0.2.12 ]]; then echo "manifest unknown" >&2; return 1; fi
         if [[ "$LOOKUP" == denied ]]; then echo denied >&2; return 1; fi
-        if [[ "$LOOKUP" == index ]]; then echo '{"schemaVersion":2,"manifests":[]}'; return; fi
-        echo '{"config":{"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}'; return
+        if [[ "${TAG_SHA:-}" == current || "$LOOKUP" == partial ]]; then
+          echo '{"config":{"Labels":{"org.opencontainers.image.revision":"current"}}}'
+        else
+          echo '{"config":{"Labels":{"org.opencontainers.image.revision":"other"}}}'
+        fi
+        return
       fi
       echo "${!#}" ;;
     copy)
       echo "${!#}" >> "$LOG"
       touch "$RUNNER_TEMP/${target//\//_}" ;;
-    manifest-digest)
-      if grep -q azurecr "$2" && [[ "$LOOKUP" == mismatch ]]; then echo wrong
-      else printf 'sha256:%064d\n' 1; fi ;;
     *) exit 1 ;;
   esac
 }
@@ -104,6 +105,12 @@ class DualPublisher(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(writes[2], "tagged")
         self.assertEqual(len(writes), 5)
+
+    def test_interrupted_write_reuses_matching_revision(self):
+        result, writes = self.run_job(LOOKUP="partial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes[0], "tagged")
+        self.assertEqual(len(writes), 3)
 
     def test_retry_uses_tag_even_if_registry_metadata_differs(self):
         result, writes = self.run_job(LOOKUP="conflict", TAG_SHA="current")
