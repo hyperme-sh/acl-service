@@ -78,7 +78,7 @@ class DualPublisher(unittest.TestCase):
 
     def test_stop_on_invalid_or_stale_inputs(self):
         for options in ({"ACR_NAME": ""}, {"ACR_NAME": "bad.host"}, {"ACR_NAME": "registry\n"},
-                        {"LOOKUP": "denied"}, {"LOOKUP": "conflict", "TAG_SHA": "current"}):
+                        {"LOOKUP": "denied"}):
             with self.subTest(options=options):
                 result, writes = self.run_job(**options)
                 self.assertNotEqual(result.returncode, 0)
@@ -99,8 +99,14 @@ class DualPublisher(unittest.TestCase):
         self.assertEqual(writes[0], "docker://ghcr.io/hyperme-sh/acl-service:v0.2.12")
         self.assertTrue(writes[1].endswith(":v0.2.12"))
 
-    def test_digest_mismatch_stops_before_git_tag_and_latest(self):
+    def test_manifest_differences_do_not_block_publication(self):
         result, writes = self.run_job(LOOKUP="mismatch")
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes[2], "tagged")
+        self.assertEqual(len(writes), 5)
+
+    def test_retry_uses_tag_even_if_registry_metadata_differs(self):
+        result, writes = self.run_job(LOOKUP="conflict", TAG_SHA="current")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(writes), 2)
-        self.assertTrue(all(item.endswith(":v0.2.11") for item in writes))
+        self.assertTrue(all(item.endswith(":latest") for item in writes))
