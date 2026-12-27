@@ -1667,3 +1667,5 @@ their own connections.
 See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.
 
 See [staged ACL startup](docs/features/staged-startup.md) for the isolated TEST owner.
+
+See [Plane policy storage](docs/features/plane-policy.md) for the optional policy and directory consumer backend.
