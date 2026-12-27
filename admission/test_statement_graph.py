@@ -8,10 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-import history_admission
 from delegation_source import DelegationSource
 from statement_source import StatementSource, encoded
-from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected
+from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected, _UnusedVerifiers
 from acl_service.domain.history_store import HistoryConflict
 from acl_service.infrastructure.sqlite_history_store import SqliteHistoryStore
 from acl_service.infrastructure.initialize_ciphertext_freshness import initialize
@@ -127,10 +126,10 @@ class GraphContracts(unittest.TestCase):
             snapshot = verify(rows, [], {principal: fixture['floor']})
             self.assertEqual(snapshot['resolution'], expected)
             self.assertEqual(run.call_count, 2)
-        pool = history_admission._UnusedVerifiers()
+        pool = _UnusedVerifiers()
         self.addCleanup(pool.close)
         with patch.dict(os.environ, S3RCH_TEST_SQUAD_CREATION='true'), \
-                patch.object(history_admission, '_browser_verifiers', pool):
+                patch('history_admission._browser_verifiers', pool):
             start = time.perf_counter()
             self.assertEqual(verify([], rows, {}), created)
             cold = time.perf_counter() - start
@@ -364,7 +363,7 @@ class PreparedVerifierTests(unittest.TestCase):
     def test_claims_use_fresh_input_and_other_operations_stay_cold(self):
         admission = HistoryAdmission(None, grant_for=lambda _: None, trust_at=lambda _: {})
         with patch.dict(os.environ, S3RCH_TEST_SQUAD_CREATION='true'), \
-                patch.object(history_admission, '_browser_verifiers') as pool, \
+                patch('history_admission._browser_verifiers') as pool, \
                 patch.object(subprocess, 'run', return_value=Mock(returncode=0)) as cold:
             admission._run_verifier('owner', 123, credentialClaims=True, credentialLookup={})
             self.assertEqual(json.loads(pool.run.call_args.args[0])['now'], 123)
@@ -375,7 +374,7 @@ class PreparedVerifierTests(unittest.TestCase):
             pool.run.assert_called_once()
 
     def test_timeout_kills_and_reaps_without_replaying(self):
-        pool = history_admission._UnusedVerifiers()
+        pool = _UnusedVerifiers()
         child = Mock()
         child.communicate.side_effect = subprocess.TimeoutExpired('node', 10)
         with patch.object(pool, '_take') as take:
@@ -387,7 +386,7 @@ class PreparedVerifierTests(unittest.TestCase):
         child.wait.assert_called_once()
 
     def test_dead_spare_and_failed_refill_do_not_reuse_or_replay(self):
-        pool = history_admission._UnusedVerifiers()
+        pool = _UnusedVerifiers()
         dead = Mock()
         dead.poll.return_value = 1
         pool._idle.append(dead)

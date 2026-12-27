@@ -237,7 +237,7 @@ class HistoryAdmission:
         def guarded():
             nonlocal guard_failed
             try: before_commit()
-            except (OSError, subprocess.TimeoutExpired):
+            except BaseException:
                 guard_failed = True
                 raise
         commit_guard = guarded if before_commit is not None else None
