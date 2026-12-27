@@ -1,9 +1,10 @@
 """Browser-authorized statements and delegations in one protected Plane forum."""
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 from subprocess import TimeoutExpired
@@ -21,6 +22,10 @@ from acl_service.infrastructure.statement_bindings import _path, _private_file, 
 
 CONFIG = 'S3RCH_ACL_FORUM_BINDINGS_FILE'
 MAX_BYTES = 4 * 1024 * 1024
+
+
+class _CreateRollover(HistoryConflict):
+    """A verified create reached the next UTC second during initialization."""
 
 
 def _require(condition):
@@ -227,20 +232,29 @@ class BrowserGraph:
             verified = self._owner_records(accounts, doc, at, rows)
             floors = self._advance(accounts, doc | {'rows': rows}, at, {})
         _require(verified['retainedRows'] == rows and verified['heads'] == {})
-        self._guard(at, cancel)
-        saved = plane_journal.request('statements/initialize', context, authorityDigest=digest,
-                                      scope=self.scope, rotation=record, ownership=ownership['record'],
-                                      policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner], **self._reader())
-        _require(saved['authorityDigest'] == digest and saved['revision'] == 0 and saved['floors'] == floors
-                 and saved['forum'] == self.forum and re.fullmatch('[0-9a-f]{64}', saved['checkpoint']))
-        self._guard(at, cancel)
+        stage = 'before-initialize'
+        try:
+            self._guard(at, cancel)
+            stage = 'initialize'
+            saved = plane_journal.request('statements/initialize', context, authorityDigest=digest,
+                                          scope=self.scope, rotation=record, ownership=ownership['record'],
+                                          policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner], **self._reader())
+            stage = 'confirmation'
+            _require(saved['authorityDigest'] == digest and saved['revision'] == 0 and saved['floors'] == floors
+                     and saved['forum'] == self.forum and re.fullmatch('[0-9a-f]{64}', saved['checkpoint']))
+            self._guard(at, cancel)
+        except HistoryConflict as exc:
+            if self._reader() and int(self.clock()) == at + 1:
+                logging.getLogger(__name__).warning('Squad create conflict across UTC boundary at %s', stage)
+                raise _CreateRollover(stage) from exc
+            raise
         return True
 
     def _owner_records(self, accounts, doc, at, rows):
         from statement_source import StatementSource
         return StatementSource._verify_statement_graph(self, accounts, doc, at, rows, False)
 
-    def owner_change(self, operation, body, cancel):
+    def owner_change(self, operation, body, cancel, *, refresh=None):
         rows = body['rows']
         owner = self.browser.principal
         _require(self.forum is not None and self.row_field == 'rows' and type(rows) is list and 1 <= len(rows) <= 65
@@ -253,7 +267,19 @@ class BrowserGraph:
             _require(len(rows) == 2 and body['forum'] == self.forum)
         else:
             _require(operation == 'rotate' and isinstance(fence, str) and re.fullmatch('[0-9a-f]{64}', fence))
-        return self._operation(self.scope, body['evaluatedAt'], cancel, rows, fence, operation)
+        at = body['evaluatedAt']
+        try:
+            return self._operation(self.scope, at, cancel, rows, fence, operation)
+        except _CreateRollover:
+            if refresh is None or operation != 'create':
+                raise
+            # Plane accepts a repeated initialization only for identical revision-zero
+            # content and floors. Never mint a new forum or carry a decision forward.
+            cancel()
+            fresh = refresh()
+            if fresh != self.browser:
+                raise HistoryConflict('Squad authority changed') from None
+            return replace(self, browser=fresh)._operation(self.scope, at + 1, cancel, rows, fence, operation)
 
     def _rotate(self, accounts, doc, at, rows, floors):
         floor = floors[self.browser.principal]

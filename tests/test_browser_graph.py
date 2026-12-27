@@ -2,9 +2,10 @@
 import base64
 import hashlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 import pytest
@@ -179,3 +180,104 @@ def test_indexed_enrollment_lookup(monkeypatch):
     for changed in ({'iss': 'https://other.test'}, {'tenant': 'other'}, {'sub': ''}):
         with pytest.raises(AdmissionRejected):
             graph.enrollment_lookup(credential | changed, 'tenant')
+
+
+@pytest.fixture
+def create_window(monkeypatch, journal):
+    from acl_service import browser
+    from controlplane_api.config import settings
+
+    issuer = 'https://auth.test.hyperme.sh/realms/controlplane'
+    monkeypatch.setenv('S3RCH_TEST_SQUAD_CREATION', 'true')
+    monkeypatch.setenv('S3RCH_ACL_ENROLLMENT_ISSUER', issuer)
+    monkeypatch.setattr(settings, 'keycloak_issuer', issuer)
+    tenant = 'afee9b29-1706-5590-bbbf-e58df8945ac0'
+    policy = dict(until=AT + 60, trust={})
+    credentials = Mock()
+    credentials._request.return_value = dict(accounts=[], authorityDigest=journal.digest)
+    actor = browser.Browser(UUID(tenant), 'source', 'subject', OWNER, OWNER,
+                            frozenset({'acl:statements:write'}), journal.digest, policy,
+                            lambda _: policy, AT + 60, credentials)
+    scope = 'squad_' + hashlib.sha256(OWNER.encode()).hexdigest() + '_' + 'a'*32
+    source = graph.binding(actor, scope).source
+    rotation = dict(principal=OWNER, seq=1, prevKey=OWNER, nextKey=OTHER, prevId='0'*64, issuedAt=AT)
+    ownership = dict(object=source.forum, owner=OWNER, issuedAt=AT)
+    rows = [dict(kind='owner-rotate', record=rotation, soul=FLOOR['headId']),
+            dict(kind='object', record=ownership, soul=source.forum)]
+    clock = Mock(return_value=AT + 0.4)
+    monkeypatch.setattr(browser, 'time', SimpleNamespace(time=clock))
+    monkeypatch.setattr(graph.BrowserGraph, 'clock', staticmethod(clock))
+    verified = (dict(retainedRows=rows, heads={}), {OWNER: FLOOR})
+    verify = Mock(return_value=verified)
+    monkeypatch.setattr(graph.BrowserGraph, '_verified_squad', verify)
+    saved = dict(authorityDigest=journal.digest, revision=0, floors={OWNER: FLOOR},
+                 forum=source.forum, checkpoint='a'*64)
+    initialize = Mock(return_value=saved)
+    monkeypatch.setattr(graph.plane_journal, 'request', initialize)
+    return SimpleNamespace(source=source, clock=clock, verify=verify, initialize=initialize, saved=saved,
+                           refresh=Mock(return_value=actor), cancel=Mock(),
+                           body=dict(evaluatedAt=AT, forum=source.forum, rows=rows))
+
+
+@pytest.mark.parametrize('stage', ['before-initialize', 'initialize', 'confirmation'])
+def test_squad_boundary_rechecks_identical_signed_create(create_window, stage):
+    w = create_window
+
+    def verify(*args):
+        if stage == 'before-initialize':
+            w.clock.return_value = AT + 1.01
+        return w.verify.return_value
+
+    def initialize(*args, **kwargs):
+        w.clock.return_value = AT + 1.03
+        if stage == 'initialize' and w.initialize.call_count == 1:
+            raise HistoryConflict('ACL journal changed')
+        return w.saved
+
+    w.verify.side_effect = verify
+    w.initialize.side_effect = initialize
+    assert w.source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
+    w.refresh.assert_called_once_with()
+    assert [call.args[2] for call in w.verify.call_args_list] == [AT, AT + 1]
+    assert [call.args[1]['evaluatedAt'] for call in w.initialize.call_args_list] == (
+        [AT + 1] if stage == 'before-initialize' else [AT, AT + 1])
+    assert w.initialize.call_args_list[0].kwargs == w.initialize.call_args_list[-1].kwargs
+    assert w.body['evaluatedAt'] == AT
+
+
+def test_squad_boundary_without_refresh_reproduces_conflict_after_success(create_window):
+    w = create_window
+
+    def initialize(*args, **kwargs):
+        w.clock.return_value = AT + 1.03
+        return w.saved
+
+    w.initialize.side_effect = initialize
+    with pytest.raises(HistoryConflict, match='confirmation') as error:
+        w.source.owner_change('create', w.body, w.cancel)
+    assert str(error.value.__cause__) == 'Browser authority expired'
+    w.initialize.assert_called_once()
+
+
+@pytest.mark.parametrize('case', ['stale', 'same-second', 'changed', 'cancel', 'twice', 'timeout'])
+def test_squad_conflict_stays_closed(create_window, case):
+    w = create_window
+
+    def refuse(*args, **kwargs):
+        if case == 'timeout':
+            raise RuntimeError('transport unavailable')
+        if case != 'same-second':
+            w.clock.return_value = AT + w.initialize.call_count + 0.03
+        if case == 'cancel':
+            w.cancel.side_effect = HistoryConflict('request expired')
+        raise HistoryConflict('ACL journal changed')
+
+    if case == 'stale':
+        w.clock.return_value = AT + 1
+    if case == 'changed':
+        w.refresh.return_value = replace(w.source.browser, authority_digest='b'*64)
+    w.initialize.side_effect = refuse
+    with pytest.raises(RuntimeError if case == 'timeout' else HistoryConflict):
+        w.source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
+    assert w.refresh.call_count == int(case in ('changed', 'twice'))
+    assert w.initialize.call_count == (0 if case == 'stale' else 2 if case == 'twice' else 1)
