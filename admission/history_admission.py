@@ -1,6 +1,9 @@
 """Trusted adapter. The transport supplies only the record bytes and proof."""
+import atexit
 import json
+import os
 import subprocess
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -56,6 +59,65 @@ def _peer_inputs(principal, accounts):
     return peers
 
 
+_VERIFIER = ("node", Path(__file__).with_name("verify.mjs"))
+
+
+class _UnusedVerifiers:
+    """Load the Node imports before the next request. Each child reads stdin once."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._idle = []
+
+    def _take(self):
+        with self._lock:
+            while self._idle:
+                child = self._idle.pop(0)
+                if child.poll() is None:
+                    return child
+                child.stdin.close()
+                child.stdout.close()
+        return self._spawn()
+
+    @staticmethod
+    def _spawn():
+        return subprocess.Popen(_VERIFIER, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                env={"PATH": os.environ["PATH"]})
+
+    def _fill(self):
+        # One credential and one graph evaluation per browser operation.
+        with self._lock:
+            while len(self._idle) < 2:
+                try:
+                    self._idle.append(self._spawn())
+                except OSError:
+                    # Warming is optional. A required spawn still propagates failure.
+                    break
+
+    def run(self, data):
+        with self._take() as child:
+            try:
+                output, _ = child.communicate(data, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                child.kill()
+                child.wait()
+                raise
+            if child.returncode:
+                raise AdmissionRejected("SociACL verification failed")
+        self._fill()
+        return output
+
+    def close(self):
+        with self._lock:
+            while self._idle:
+                with self._idle.pop() as child:
+                    child.kill()
+
+
+_browser_verifiers = _UnusedVerifiers()
+atexit.register(_browser_verifiers.close)
+
+
 class HistoryAdmission:
     def __init__(self, store: HistoryStore, *, grant_for, trust_at, clock=time.time):
         self.store = store
@@ -65,10 +127,12 @@ class HistoryAdmission:
 
     def _run_verifier(self, principal, now, **inputs):
         payload = dict(principal=principal, now=now, trust=self.trust_at(now), **inputs)
-        result = subprocess.run(
-            ["node", Path(__file__).with_name("verify.mjs")],
-            input=json.dumps(payload, allow_nan=False).encode(), timeout=10, check=False, stdout=subprocess.PIPE,
-        )
+        data = json.dumps(payload, allow_nan=False).encode()
+        if os.getenv("S3RCH_TEST_SQUAD_CREATION") == "true" and (
+            inputs.get("credentialClaims") is True or "browserResolution" in inputs.get("graph", {})
+        ):
+            return _browser_verifiers.run(data)
+        result = subprocess.run(_VERIFIER, input=data, timeout=10, check=False, stdout=subprocess.PIPE)
         if result.returncode:
             raise AdmissionRejected("SociACL verification failed")
 
@@ -173,7 +237,7 @@ class HistoryAdmission:
         def guarded():
             nonlocal guard_failed
             try: before_commit()
-            except BaseException:
+            except (OSError, subprocess.TimeoutExpired):
                 guard_failed = True
                 raise
         commit_guard = guarded if before_commit is not None else None
