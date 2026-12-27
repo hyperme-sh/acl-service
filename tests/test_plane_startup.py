@@ -57,7 +57,14 @@ def test_staged_squad_uses_issuer_and_browser_routes(monkeypatch):
                   amr=["mfa"], scope="openid acl:statements:write acl:statements:read",
                   principal=owner, currentKey=owner, exp=now + 120)
     monkeypatch.setattr(deps, "validate_access_token", AsyncMock(return_value=claims))
-    monkeypatch.setattr(browser_graph.BrowserGraph, "owner_change", lambda *args: True)
+
+    def create_owner(graph, operation, body, cancel, *, refresh):
+        assert operation == "create"
+        cancel()
+        assert refresh() == graph.browser
+        return True
+
+    monkeypatch.setattr(browser_graph.BrowserGraph, "owner_change", create_owner)
     monkeypatch.setattr(browser_graph.BrowserGraph, "read", lambda *args, **kwargs: {"snapshot": {}})
     scope = "squad_" + hashlib.sha256(owner.encode()).hexdigest() + "_" + "f" * 32
     prefix = "/api/v1/acl/sociacl/statements/" + scope
