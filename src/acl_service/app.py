@@ -40,8 +40,8 @@ from acl_service.interfaces.api.private_wrap_routes import PrivateWrapBinding, r
 from acl_service.interfaces.api.signed_store_routes import SignedStoreBinding, router as signed_store_router
 from acl_service.interfaces.api.contact_lane_routes import router as contact_lane_router
 from acl_service.interfaces.api.first_contact_routes import router as first_contact_router
-from acl_service.infrastructure.first_contact_store import PostgresFirstContactStore
-from acl_service.infrastructure.contact_lane_store import PostgresContactLaneStore
+from acl_service.infrastructure.first_contact_store import store as first_contact_store
+from acl_service.infrastructure.contact_lane_store import store as contact_lane_store
 
 logger = get_logger(__name__)
 
@@ -120,8 +120,8 @@ def create_app(
         sync_eng = create_engine(sync_database_url(settings.database_url), pool_pre_ping=True)
         app.state.sync_engine = sync_eng
         app.state.network_history = load_network_history(sync_eng)
-        app.state.contact_lane_store = PostgresContactLaneStore(sync_eng)
-        app.state.first_contact_store = PostgresFirstContactStore(sync_eng)
+        app.state.contact_lane_store = contact_lane_store()
+        app.state.first_contact_store = first_contact_store()
         from acl_service.infrastructure.plane_policy import configured_store
         plane_policy = configured_store()
         app.state.policy_store = plane_policy or PostgresPolicyStore(sync_eng)
