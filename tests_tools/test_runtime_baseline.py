@@ -31,12 +31,12 @@ class StableBaselineTest(unittest.TestCase):
         self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))
 
 
-    def test_publication_verifies_registry_manifests(self):
+    def test_publication_uses_registry_tags(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/publish-azure-runtime.yml").read_text()
-        assert 'digest "$acr:$version"' in workflow
-        assert 'digest "$repo:latest"' in workflow
-        assert '--preserve-digests' in workflow
+        assert 'inspect_version "$acr:$version"' in workflow
+        assert '"docker://$repo:latest"' in workflow
+        assert '--preserve-digests' not in workflow
         assert 'actions/checkout@' not in workflow
 
 def test_recovery_release_only_admits_its_four_operations(monkeypatch):
