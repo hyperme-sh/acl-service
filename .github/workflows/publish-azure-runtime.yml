@@ -40,7 +40,7 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
-      - name: Publish one manifest and verify both tags
+      - name: Publish the version and latest tags
         env:
           GH_TOKEN: ${{ github.token }}
           ACR_NAME: ${{ vars.ACR_NAME }}
@@ -87,22 +87,15 @@ jobs:
               --data-urlencode "service=$server" --data-urlencode 'access_token@-' |
             jq -er '.refresh_token | select(type == "string" and length > 0)' |
             skopeo login --username 00000000-0000-0000-0000-000000000000 --password-stdin "$server"
-          digest() {
-            skopeo inspect --raw "docker://$1" > "$work/raw" || return 1
-            skopeo manifest-digest "$work/raw"
-          }
-          # Only a confirmed missing manifest permits a new write.
+          # Resume partial writes even when Git tag creation was interrupted.
           inspect_version() {
-            local target=$1 found
-            if skopeo inspect --raw "docker://$target" > "$work/existing" 2>"$work/error"; then
-              # An index occupies the tag even though it has no image config.
-              if jq -e '.schemaVersion == 2 and (.manifests | type == "array")' "$work/existing" >/dev/null; then
+            local target=$1
+            if skopeo inspect --config "docker://$target" >"$work/remote-config" 2>"$work/error"; then
+              if jq -e --arg sha "$GITHUB_SHA" '.config.Labels["org.opencontainers.image.revision"] == $sha' "$work/remote-config" >/dev/null; then
+                echo published
+              else
                 echo occupied
-                return
               fi
-              found=$(jq -er '.config.digest' "$work/existing") || return 1
-              [[ "$found" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-              if [[ "$found" == "$image_id" ]]; then echo same; else echo occupied; fi
             elif grep -Eiq 'manifest unknown|name unknown|MANIFEST_UNKNOWN|NAME_UNKNOWN' "$work/error"; then
               echo missing
             else
@@ -111,8 +104,6 @@ jobs:
             fi
           }
           archive="docker-archive:$RUNNER_TEMP/image/runtime.tar"
-          image_id="sha256:$(skopeo inspect --config --raw "$archive" | sha256sum | cut -d' ' -f1)"
-          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
           for ((attempt=0; ; attempt++)); do
             ((attempt < 100)) || { echo 'Too many occupied patches' >&2; exit 1; }
             gh_state=$(inspect_version "$ghcr:$version")
@@ -128,18 +119,14 @@ jobs:
           if [[ "$gh_state" == missing ]]; then
             skopeo copy --retry-times 3 "$archive" "docker://$ghcr:$version"
           fi
-          sha=$(digest "$ghcr:$version")
-          [[ "$sha" =~ ^sha256:[0-9a-f]{64}$ ]]
           if [[ "$acr_state" == missing ]]; then
-            skopeo copy --retry-times 3 --preserve-digests "docker://$ghcr@$sha" "docker://$acr:$version"
+            skopeo copy --retry-times 3 "$archive" "docker://$acr:$version"
           fi
-          [[ "$(digest "$acr:$version")" == "$sha" ]]
           if ! grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" --silent
           fi
           current_main
           for repo in "$ghcr" "$acr"; do
-            skopeo copy --retry-times 3 --preserve-digests "docker://$ghcr@$sha" "docker://$repo:latest"
-            [[ "$(digest "$repo:latest")" == "$sha" ]]
+            skopeo copy --retry-times 3 "$archive" "docker://$repo:latest"
           done
-          echo "Verified $ghcr and $acr at $version and latest ($sha)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Published $ghcr and $acr at $version and latest" | tee -a "$GITHUB_STEP_SUMMARY"

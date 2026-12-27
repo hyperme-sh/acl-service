@@ -16,4 +16,4 @@ def test_azure_identity_is_isolated_from_repository_code():
     assert "actions/checkout@" not in workflow and "scripts/" not in workflow
     assert "org.opencontainers.image.revision" in workflow
     assert "actions/download-artifact@" in workflow
-    assert 'digest "$acr:$version"' in workflow
+    assert 'inspect_version "$acr:$version"' in workflow

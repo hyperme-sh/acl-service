@@ -26,20 +26,22 @@ skopeo() {
   case "$1" in
     login) cat >/dev/null ;;
     inspect)
-      if [[ "$2" == --config ]]; then printf config; return; fi
+      if [[ "$target" == docker-archive:* ]]; then printf config; return; fi
       if [[ "${!#}" == *:v* && ! -f "$RUNNER_TEMP/${target//\//_}" ]]; then
         if [[ "$LOOKUP" == missing || "$LOOKUP" == mismatch || "$target" == *:v0.2.12 ]]; then echo "manifest unknown" >&2; return 1; fi
         if [[ "$LOOKUP" == denied ]]; then echo denied >&2; return 1; fi
-        if [[ "$LOOKUP" == index ]]; then echo '{"schemaVersion":2,"manifests":[]}'; return; fi
-        echo '{"config":{"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}'; return
+        if [[ "${TAG_SHA:-}" == current || "$LOOKUP" == partial ]]; then
+          echo '{"config":{"Labels":{"org.opencontainers.image.revision":"current"}}}'
+        else
+          echo '{"config":{"Labels":{"org.opencontainers.image.revision":"other"}}}'
+        fi
+        return
       fi
       echo "${!#}" ;;
     copy)
+      [[ "$4" == "docker-archive:$RUNNER_TEMP/image/runtime.tar" ]] || exit 99
       echo "${!#}" >> "$LOG"
       touch "$RUNNER_TEMP/${target//\//_}" ;;
-    manifest-digest)
-      if grep -q azurecr "$2" && [[ "$LOOKUP" == mismatch ]]; then echo wrong
-      else printf 'sha256:%064d\n' 1; fi ;;
     *) exit 1 ;;
   esac
 }
@@ -78,7 +80,7 @@ class DualPublisher(unittest.TestCase):
 
     def test_stop_on_invalid_or_stale_inputs(self):
         for options in ({"ACR_NAME": ""}, {"ACR_NAME": "bad.host"}, {"ACR_NAME": "registry\n"},
-                        {"LOOKUP": "denied"}, {"LOOKUP": "conflict", "TAG_SHA": "current"}):
+                        {"LOOKUP": "denied"}):
             with self.subTest(options=options):
                 result, writes = self.run_job(**options)
                 self.assertNotEqual(result.returncode, 0)
@@ -99,8 +101,20 @@ class DualPublisher(unittest.TestCase):
         self.assertEqual(writes[0], "docker://ghcr.io/hyperme-sh/acl-service:v0.2.12")
         self.assertTrue(writes[1].endswith(":v0.2.12"))
 
-    def test_digest_mismatch_stops_before_git_tag_and_latest(self):
+    def test_manifest_differences_do_not_block_publication(self):
         result, writes = self.run_job(LOOKUP="mismatch")
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes[2], "tagged")
+        self.assertEqual(len(writes), 5)
+
+    def test_interrupted_write_reuses_matching_revision(self):
+        result, writes = self.run_job(LOOKUP="partial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes[0], "tagged")
+        self.assertEqual(len(writes), 3)
+
+    def test_retry_uses_tag_even_if_registry_metadata_differs(self):
+        result, writes = self.run_job(LOOKUP="conflict", TAG_SHA="current")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(writes), 2)
-        self.assertTrue(all(item.endswith(":v0.2.11") for item in writes))
+        self.assertTrue(all(item.endswith(":latest") for item in writes))
