@@ -87,11 +87,11 @@ jobs:
               --data-urlencode "service=$server" --data-urlencode 'access_token@-' |
             jq -er '.refresh_token | select(type == "string" and length > 0)' |
             skopeo login --username 00000000-0000-0000-0000-000000000000 --password-stdin "$server"
-          # Reuse a published version only for a retry of its Git commit.
+          # Resume partial writes even when Git tag creation was interrupted.
           inspect_version() {
             local target=$1
-            if skopeo inspect --raw "docker://$target" >/dev/null 2>"$work/error"; then
-              if grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
+            if skopeo inspect --config "docker://$target" >"$work/remote-config" 2>"$work/error"; then
+              if jq -e --arg sha "$GITHUB_SHA" '.config.Labels["org.opencontainers.image.revision"] == $sha' "$work/remote-config" >/dev/null; then
                 echo published
               else
                 echo occupied
