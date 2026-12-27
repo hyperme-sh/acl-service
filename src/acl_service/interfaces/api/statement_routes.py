@@ -103,6 +103,7 @@ def _floor_request(body, *, advance, batch):
 async def graph_operation(scope, operation, request, tenant, user, *, namespace, permission_prefix):
     browser = getattr(request.state, "browser", None)
     owner_change = browser is not None and namespace == "statement" and operation in ("create", "rotate")
+    squad_create = owner_change and operation == "create" and scope.startswith("squad_")
     if browser is not None:
         from acl_service.infrastructure import browser_graph
         if browser.tenant != tenant or browser.subject != user.sub or (not owner_change and operation not in ("snapshot", "append")):
@@ -169,7 +170,8 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
         if stopped.is_set(): raise HistoryConflict("request expired")
         require_wallet_journal_active()
     try:
-        async with asyncio.timeout(6 if publication else 1.5):
+        deadline = 3 if squad_create else 1.5
+        async with asyncio.timeout(6 if publication else deadline):
             if request.headers.get("content-type", "").split(";")[0] != "application/json" or request.headers.get("content-encoding", "identity") != "identity":
                 raise HTTPException(415, "Expected uncompressed JSON")
             data = bytearray()
@@ -236,7 +238,8 @@ async def graph_operation(scope, operation, request, tenant, user, *, namespace,
                     binding.owner_chain_floors, guard))
                 result = await asyncio.shield(work)
             elif owner_change:
-                work = asyncio.create_task(asyncio.to_thread(binding.source.owner_change, operation, body, guard))
+                options = {"refresh": request.state.refresh_browser} if squad_create else {}
+                work = asyncio.create_task(asyncio.to_thread(binding.source.owner_change, operation, body, guard, **options))
                 result = {"ok": await asyncio.shield(work)}
             elif operation == "snapshot":
                 options = {"owner_chain": True} if binding.owner_chain_snapshot else {}
