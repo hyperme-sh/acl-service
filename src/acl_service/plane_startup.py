@@ -71,6 +71,9 @@ def create_app():
     from controlplane_api.version import router as version_router
 
     app.include_router(version_router)
+    if os.getenv("STARTUP_IDENTITY_ENABLED") == "1":
+        from acl_service.staged_policy import router as startup_policy
+        app.include_router(startup_policy, prefix="/api/v1")
     if os.getenv("S3RCH_TEST_SQUAD_CREATION") == "true":
         squad_routes(app)
 
