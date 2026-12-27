@@ -1,12 +1,14 @@
 """Owner HTTP delivery endpoint, compatible with the shared outbox relay."""
+import asyncio
 import hmac
 import json
 import os
 from pathlib import Path
 import uuid
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 from controlplane_events.envelope import ControlPlaneEventEnvelope
+from acl_service.infrastructure.plane_policy import PlanePolicyStore, unique
 from acl_service.infrastructure.atomic import MAX_DELIVERY_BYTES
 from acl_service.infrastructure.user_created_consumer import UserCreatedConsumer
 
@@ -48,11 +50,16 @@ async def receive_event(request:Request):
     async for chunk in request.stream():
         if len(raw)+len(chunk)>MAX_DELIVERY_BYTES:raise HTTPException(413,'Delivery size refused')
         raw.extend(chunk)
-    try:delivery=Delivery.model_validate_json(bytes(raw))
-    except ValidationError:raise HTTPException(400,'Invalid delivery') from None
+    try:
+        document = json.loads(raw, object_pairs_hook=unique)
+        delivery = Delivery.model_validate(document)
+    except (ValueError, RecursionError):raise HTTPException(400,'Invalid delivery') from None
     if delivery.envelope.service!='user-service':raise HTTPException(403,'Producer identity differs')
     if request.headers.get('idempotency-key')!=str(delivery.event_id):raise HTTPException(400,'Idempotency key differs')
     consumer=getattr(request.app.state,'event_consumer',None)
+    if isinstance(consumer, PlanePolicyStore):
+        created = await asyncio.to_thread(consumer.deliver, delivery, document["envelope"])
+        return {'committed': True, 'duplicate': not created, 'event_id': str(delivery.event_id)}
     if not isinstance(consumer,UserCreatedConsumer):raise HTTPException(503,'Owner consumer unavailable')
     try:created=await consumer.receive(delivery.event_id,delivery.envelope)
     except ValueError as exc:raise HTTPException(409,str(exc)) from exc

@@ -122,7 +122,9 @@ def create_app(
         app.state.network_history = load_network_history(sync_eng)
         app.state.contact_lane_store = PostgresContactLaneStore(sync_eng)
         app.state.first_contact_store = PostgresFirstContactStore(sync_eng)
-        app.state.policy_store = PostgresPolicyStore(sync_eng)
+        from acl_service.infrastructure.plane_policy import configured_store
+        plane_policy = configured_store()
+        app.state.policy_store = plane_policy or PostgresPolicyStore(sync_eng)
         app.state.recovery_store = PostgresRecoveryStore(sync_eng)
         app.state.membership_reader = configured_membership_reader(sync_eng)
         app.state.share_store = PostgresShareStore(sync_eng)
@@ -134,7 +136,7 @@ def create_app(
         if test_event_sink is not None:
             for store in (app.state.policy_store,app.state.share_store,app.state.recovery_store):
                 store.event_sink=test_event_sink
-        user_consumer=build_user_created_consumer(app.state.policy_store)
+        user_consumer=plane_policy or build_user_created_consumer(app.state.policy_store)
         await user_consumer.start()
         app.state.event_consumer=user_consumer
 

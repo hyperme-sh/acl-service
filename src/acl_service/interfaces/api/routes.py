@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from controlplane_api.event_types import ACL_POLICY_UPDATED_V1
 from acl_service.infrastructure.atomic import atomic_store
+from acl_service.infrastructure.plane_policy import PlanePolicyStore
 from auth_service.schemas import AuthMeResponse
 from controlplane_events.payloads import AclPolicyUpdatedPayload
 
@@ -77,6 +78,8 @@ async def create_policy(
     _management: None = Depends(require_permission("/acl/policies", "manage")),
 ):
     eng = request.app.state.policy_store
+    if isinstance(eng, PlanePolicyStore):
+        return await asyncio.to_thread(eng.change, tenant_id, body, me.sub, remove=False)
     def _run():
         with atomic_store(eng) as tx:
             tx.lock(f'policy:{tenant_id}:{body.ptype}:{body.rule}')
@@ -100,6 +103,9 @@ async def remove_policy(
     _management: None = Depends(require_permission("/acl/policies", "manage")),
 ):
     eng = request.app.state.policy_store
+    if isinstance(eng, PlanePolicyStore):
+        await asyncio.to_thread(eng.change, tenant_id, body, me.sub, remove=True)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     def _run():
         with atomic_store(eng) as tx:
             tx.lock(f'policy:{tenant_id}:{body.ptype}:{body.rule}')

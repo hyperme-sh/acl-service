@@ -1672,3 +1672,5 @@ First-party digest differences do not block publication. Registry
 read and write failures still fail the job.
 
 See [staged ACL startup](docs/features/staged-startup.md) for the isolated TEST owner.
+
+See [Plane policy storage](docs/features/plane-policy.md) for the optional policy and directory consumer backend.
