@@ -78,3 +78,10 @@ confirmation without minting a second Squad. Stale input, same-second
 conflicts, transport failures and a second rollover still fail. The
 three-second handler deadline bounds both attempts. Rotation, append
 and roster snapshot keep their original evaluation contracts.
+
+With TEST Squad creation enabled, the ACL process keeps at most two
+unused Node verifiers ready for credential claims and browser graph checks.
+They load code before receiving any request. Each child reads one complete
+input from its private pipe and exits. No child, key material or verification
+result is reused. A cold start or an empty reserve uses a fresh child.
+The same clock, signature, floor, timeout and reauthorization checks apply.

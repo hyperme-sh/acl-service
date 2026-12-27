@@ -1,14 +1,16 @@
 """Owner/consumer cryptographic contract; runs only in CI."""
 import hashlib
 import json
+import os
+import time
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from delegation_source import DelegationSource
 from statement_source import StatementSource, encoded
-from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected
+from history_admission import HistoryAdmission, EnrollmentGrant, AdmissionRejected, _UnusedVerifiers
 from acl_service.domain.history_store import HistoryConflict
 from acl_service.infrastructure.sqlite_history_store import SqliteHistoryStore
 from acl_service.infrastructure.initialize_ciphertext_freshness import initialize
@@ -124,6 +126,31 @@ class GraphContracts(unittest.TestCase):
             snapshot = verify(rows, [], {principal: fixture['floor']})
             self.assertEqual(snapshot['resolution'], expected)
             self.assertEqual(run.call_count, 2)
+        pool = _UnusedVerifiers()
+        self.addCleanup(pool.close)
+        with patch.dict(os.environ, S3RCH_TEST_SQUAD_CREATION='true'), \
+                patch('history_admission._browser_verifiers', pool):
+            start = time.perf_counter()
+            self.assertEqual(verify([], rows, {}), created)
+            cold = time.perf_counter() - start
+            first, second = pool._idle
+            # Simulate the gap between enrollment and the next evaluation.
+            time.sleep(1)
+            start = time.perf_counter()
+            self.assertEqual(verify([], rows, {}), created)
+            warm = time.perf_counter() - start
+            self.assertEqual(first.poll(), 0)
+            self.assertIsNone(second.poll())
+            self.assertEqual(verify(rows, [], {principal: fixture['floor']}), snapshot)
+            self.assertEqual(second.poll(), 0)
+            self.assertEqual(len(pool._idle), 2)
+            print(f"Signed Squad create verification cold={cold:.3f}s prepared={warm:.3f}s")
+            with self.assertRaises(AdmissionRejected):
+                pool.run(b"{}")
+            self.assertEqual(len(pool._idle), 1)
+            self.assertEqual(verify([], rows, {}), created)
+            pool.close()
+            self.assertEqual(pool._idle, [])
         stale = dict(fixture['floor'], headId='0' * 64)
         self.assertEqual(verify(rows, [], {principal: stale})['resolution'], {'conflict': True})
         rows[1]['record']['sig'] = 'invalid'
@@ -330,5 +357,45 @@ class GraphContracts(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['snapshot']['history']['completeThrough'], f['now'])
         del payload['graph']; payload['record'] = f['wallet']
         self.assertNotEqual(subprocess.run(['node','verify.mjs'], input=json.dumps(payload).encode(), stdout=subprocess.PIPE).returncode, 0)
+
+
+class PreparedVerifierTests(unittest.TestCase):
+    def test_claims_use_fresh_input_and_other_operations_stay_cold(self):
+        admission = HistoryAdmission(None, grant_for=lambda _: None, trust_at=lambda _: {})
+        with patch.dict(os.environ, S3RCH_TEST_SQUAD_CREATION='true'), \
+                patch('history_admission._browser_verifiers') as pool, \
+                patch.object(subprocess, 'run', return_value=Mock(returncode=0)) as cold:
+            admission._run_verifier('owner', 123, credentialClaims=True, credentialLookup={})
+            self.assertEqual(json.loads(pool.run.call_args.args[0])['now'], 123)
+            admission._run_verifier('owner', 124, graph={})
+            os.environ['S3RCH_TEST_SQUAD_CREATION'] = 'false'
+            admission._run_verifier('owner', 125, credentialClaims=True)
+            self.assertEqual(cold.call_count, 2)
+            pool.run.assert_called_once()
+
+    def test_timeout_kills_and_reaps_without_replaying(self):
+        pool = _UnusedVerifiers()
+        child = Mock()
+        child.communicate.side_effect = subprocess.TimeoutExpired('node', 10)
+        with patch.object(pool, '_take') as take:
+            take.return_value.__enter__.return_value = child
+            with self.assertRaises(subprocess.TimeoutExpired):
+                pool.run(b'{}')
+            take.assert_called_once()
+        child.kill.assert_called_once()
+        child.wait.assert_called_once()
+
+    def test_dead_spare_and_failed_refill_do_not_reuse_or_replay(self):
+        pool = _UnusedVerifiers()
+        dead = Mock()
+        dead.poll.return_value = 1
+        pool._idle.append(dead)
+        with patch.object(pool, '_spawn', side_effect=OSError):
+            pool._fill()
+            with self.assertRaises(OSError):
+                pool._take()
+        dead.stdin.close.assert_called_once()
+        dead.stdout.close.assert_called_once()
+
 
 if __name__ == '__main__': unittest.main()
