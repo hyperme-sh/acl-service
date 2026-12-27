@@ -1665,3 +1665,5 @@ opens a database transaction. Stores that still use SQL set tenant scope on
 their own connections.
 
 See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.
+
+See [staged ACL startup](docs/features/staged-startup.md) for the isolated TEST owner.
