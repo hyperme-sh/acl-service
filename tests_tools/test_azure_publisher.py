@@ -39,6 +39,7 @@ skopeo() {
       fi
       echo "${!#}" ;;
     copy)
+      [[ "$4" == "docker-archive:$RUNNER_TEMP/image/runtime.tar" ]] || exit 99
       echo "${!#}" >> "$LOG"
       touch "$RUNNER_TEMP/${target//\//_}" ;;
     *) exit 1 ;;

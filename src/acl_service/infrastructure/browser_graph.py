@@ -149,15 +149,18 @@ class BrowserGraph:
             fence = hmac.digest(nonce, b'forum-delegation-v1:' + fence, 'sha256')
         return fence.hex()
 
-    def _resolution(self, accounts, doc, at, floors):
-        from statement_source import StatementSource
+    def _resolution_input(self, rows, floors):
         key = self.browser.current_key
-        for row in doc['rows']:
+        for row in rows:
             if row['kind'] == 'owner-rotate' and row['record']['principal'] == self.browser.principal:
                 key = row['record']['nextKey']
+        return {'key': key, 'floors': floors}
+
+    def _resolution(self, accounts, doc, at, floors):
+        from statement_source import StatementSource
         return StatementSource._verify_statement_graph(
             self, accounts, doc, at, [], False,
-            owner_resolution={'key': key, 'floors': floors})
+            owner_resolution=self._resolution_input(doc['rows'], floors))
 
     def _verify(self, accounts, doc, at, rows):
         if self.row_field == 'delegationRows':
@@ -169,7 +172,17 @@ class BrowserGraph:
             reader=self.browser.principal if self.forum is None else None)
 
     def _advance(self, accounts, doc, at, floors):
-        resolution = self._resolution(accounts, doc, at, floors)
+        return self._validated_floor(self._resolution(accounts, doc, at, floors), floors)
+
+    def _verified_squad(self, accounts, doc, at, rows, floors):
+        from statement_source import StatementSource
+        verified = StatementSource._verify_statement_graph(
+            self, accounts, doc, at, rows, not rows,
+            reader=self.browser.principal if self.forum is None else None,
+            browser_resolution=self._resolution_input(rows or doc['rows'], floors))
+        return verified, self._validated_floor(verified['resolution'], floors)
+
+    def _validated_floor(self, resolution, floors):
         if resolution == {'conflict': True}:
             raise HistoryConflict('owner-chain history changed')
         owner = self.browser.principal
@@ -208,9 +221,12 @@ class BrowserGraph:
         _require(owner in accounts and not any(observed.values()))
         doc = dict(forum=self.forum, rows=[], rotationMode='owner-chain',
                    policy=self.browser.trust, policyUntil=self.browser.policy['until'])
-        verified = self._owner_records(accounts, doc, at, rows)
+        if self._reader():
+            verified, floors = self._verified_squad(accounts, doc, at, rows, {})
+        else:
+            verified = self._owner_records(accounts, doc, at, rows)
+            floors = self._advance(accounts, doc | {'rows': rows}, at, {})
         _require(verified['retainedRows'] == rows and verified['heads'] == {})
-        floors = self._advance(accounts, doc | {'rows': rows}, at, {})
         self._guard(at, cancel)
         saved = plane_journal.request('statements/initialize', context, authorityDigest=digest,
                                       scope=self.scope, rotation=record, ownership=ownership['record'],
@@ -285,12 +301,15 @@ class BrowserGraph:
                      and re.fullmatch('[0-9a-f]{64}', row['grantDigest']))
             accounts.update(proposed)
             reader['grantDigest'] = row['grantDigest']
-        floors = self._advance(accounts, doc, at, row['floors'])
-        if operation == 'rotate':
-            verified = self._rotate(accounts, doc, at, rows, floors)
-            floors = self._advance(accounts, doc | {'rows': verified['retainedRows']}, at, floors)
+        if reader and self.row_field == 'rows' and not rows and operation is None:
+            verified, floors = self._verified_squad(accounts, doc, at, rows, row['floors'])
         else:
-            verified = self._verify(accounts, doc, at, rows)
+            floors = self._advance(accounts, doc, at, row['floors'])
+            if operation == 'rotate':
+                verified = self._rotate(accounts, doc, at, rows, floors)
+                floors = self._advance(accounts, doc | {'rows': verified['retainedRows']}, at, floors)
+            else:
+                verified = self._verify(accounts, doc, at, rows)
         snapshot = verified['snapshot']
         _require(verified['heads'] == {} and snapshot['completeThrough'] == at
                  and len(snapshot['rows']) <= 1024 and len(_encoded(snapshot)) <= MAX_BYTES)

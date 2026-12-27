@@ -1667,5 +1667,8 @@ their own connections.
 See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.
 
 The publisher reuses an existing Git version on retry and fills missing registry
-copies by tag. First-party digest differences do not block publication. Registry
+copies from the checked local archive. Both latest aliases use that archive.
+First-party digest differences do not block publication. Registry
 read and write failures still fail the job.
+
+See [staged ACL startup](docs/features/staged-startup.md) for the isolated TEST owner.

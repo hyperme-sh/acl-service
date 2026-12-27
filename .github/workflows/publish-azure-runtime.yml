@@ -117,19 +117,16 @@ jobs:
             version="${version%.*}.$((${version##*.} + 1))"
           done
           if [[ "$gh_state" == missing ]]; then
-            if [[ "$acr_state" == published ]]; then
-              archive="docker://$acr:$version"
-            fi
             skopeo copy --retry-times 3 "$archive" "docker://$ghcr:$version"
           fi
           if [[ "$acr_state" == missing ]]; then
-            skopeo copy --retry-times 3 "docker://$ghcr:$version" "docker://$acr:$version"
+            skopeo copy --retry-times 3 "$archive" "docker://$acr:$version"
           fi
           if ! grep -Fqx "$version"$'\t'"$GITHUB_SHA" "$work/tags"; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" --silent
           fi
           current_main
           for repo in "$ghcr" "$acr"; do
-            skopeo copy --retry-times 3 "docker://$ghcr:$version" "docker://$repo:latest"
+            skopeo copy --retry-times 3 "$archive" "docker://$repo:latest"
           done
           echo "Published $ghcr and $acr at $version and latest" | tee -a "$GITHUB_STEP_SUMMARY"

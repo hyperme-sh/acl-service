@@ -102,6 +102,34 @@ class GraphContracts(unittest.TestCase):
         with self.assertRaises(AdmissionRejected):
             self.source.append('empty', at, held['fence'], self.rows['roomRows'])
 
+    def test_squad_creation_and_snapshot_resolve_the_owner_in_one_process_each(self):
+        fixture = json.loads(subprocess.check_output(['node', 'owner-statement-fixture.mjs']))
+        rows = fixture['rows']
+        principal = self.f['genesis']
+        accounts = {principal: self.store.read(principal)}
+        doc = dict(forum=fixture['forum'], rotationMode='owner-chain',
+                   policy={key: self.f[key] for key in ('jwks', 'policy', 'pinnedIss')})
+        expected = {'principal': principal, 'next': fixture['floor']}
+
+        def verify(held, candidates, floors):
+            return self.source._verify_statement_graph(
+                accounts, dict(doc, rows=held), self.f['now'], candidates, not candidates,
+                browser_resolution={'key': rows[0]['record']['nextKey'], 'floors': floors})
+
+        with patch('history_admission.subprocess.run', wraps=subprocess.run) as run:
+            created = verify([], rows, {})
+            self.assertEqual(created['retainedRows'], rows)
+            self.assertEqual(created['resolution'], expected)
+            self.assertEqual(run.call_count, 1)
+            snapshot = verify(rows, [], {principal: fixture['floor']})
+            self.assertEqual(snapshot['resolution'], expected)
+            self.assertEqual(run.call_count, 2)
+        stale = dict(fixture['floor'], headId='0' * 64)
+        self.assertEqual(verify(rows, [], {principal: stale})['resolution'], {'conflict': True})
+        rows[1]['record']['sig'] = 'invalid'
+        with self.assertRaises(AdmissionRejected):
+            verify([], rows, {})
+
     def test_owner_chain_initialization_with_real_signatures_across_clock_boundary(self):
         fixture = json.loads(subprocess.check_output(['node', 'owner-statement-fixture.mjs']))
         at = self.f['now']
