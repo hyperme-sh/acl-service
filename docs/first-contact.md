@@ -17,10 +17,8 @@ bytes, and gives public requests eight separate in-flight slots. Queue exhaustio
 returns 429; missing schema/storage returns 503. New routes do not exempt other
 SociACL identity or recovery endpoints from authentication.
 
-The database owner supplies additive migration `platform_0087_first_contact`.
-Services keep their moving TEST channel; there is no matching-build requirement.
-The previous private-lane contract remains compatible. Deploying a service before
-the additive schema is available fails closed for the new route.
+[Plane migration 0071](features/contact-lanes.md) stores these messages
+separately from private contact lanes. An unavailable Plane returns 503.
 
 Clients must authenticate fresh opt-in descriptors, encrypt before transport,
 verify sender history after opening, reserve replay protection, and require
@@ -31,5 +29,5 @@ admission must reject them. Authenticated descriptor publication/discovery and
 product UI remain separate work. No principal, tenant, signature or secret name
 is stored beside ciphertext, and access logs redact channel IDs and query strings.
 
-PR CI exercises mocked route/client contracts and quota boundaries. Database
-concurrency, retry, isolation and expiry checks belong only in scheduled CI.
+ACL CI exercises the route and Plane client. Plane CI covers expiry and
+quota boundaries. Spanopticon owns concurrent TEST qualification.

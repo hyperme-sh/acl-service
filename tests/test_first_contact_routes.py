@@ -4,7 +4,7 @@ import hashlib
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import OperationalError
+from acl_service.infrastructure.plane_lanes import LaneUnavailable
 
 from acl_service.interfaces.api.first_contact_routes import router
 from acl_service.infrastructure.first_contact_store import LaneCapacity, is_first_contact_path
@@ -59,7 +59,7 @@ def test_storage_failure_and_quota_fail_closed(client):
     store.failure = LaneCapacity()
     response = c.post(PATH, content=b'x' * 94, headers={'Content-Type': 'application/octet-stream'})
     assert response.status_code == 429
-    store.failure = OperationalError('query', {}, Exception('offline'))
+    store.failure = LaneUnavailable()
     assert c.get(PATH).status_code == 503
     assert c.post(PATH, content=b'x' * 94, headers={'Content-Type': 'application/octet-stream'}).status_code == 503
 
@@ -68,17 +68,6 @@ def test_storage_failure_and_quota_fail_closed(client):
     ('GET', '/api/v1/acl/sociacl/keyring/recovery/rows/id')])
 def test_no_broad_public_middleware_bypass(method, path):
     assert not is_first_contact_path(path, method)
-
-@pytest.mark.parametrize('field,limit', [('total', 4096), ('bytes', 32*1024*1024),
-    ('lane_total', 128), ('lane_bytes', 1024*1024), ('recent', 10)])
-def test_each_quota_refuses_the_next_message(field, limit):
-    from acl_service.infrastructure.first_contact_store import require_capacity
-    totals = dict(total=0, bytes=0, lane_total=0, lane_bytes=0, recent=0)
-    totals[field] = limit
-    with pytest.raises(LaneCapacity):
-        require_capacity(totals, 94)
-    totals[field] -= 94 if field.endswith('bytes') else 1
-    require_capacity(totals, 94)
 
 def test_access_log_redacts_lane_and_query():
     import logging

@@ -4,7 +4,7 @@ import base64
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
+from acl_service.infrastructure.plane_lanes import LaneUnavailable
 
 from acl_service.infrastructure.first_contact_store import LaneCapacity, MAX_CIPHERTEXT, validate_lane
 
@@ -39,7 +39,7 @@ async def append_message(lane: str, request: Request):
         digest = await asyncio.to_thread(store.append, lane, bytes(body))
     except LaneCapacity as exc:
         raise HTTPException(429, "Lane storage limit reached", headers={"Retry-After": "60"}) from exc
-    except SQLAlchemyError as exc:
+    except LaneUnavailable as exc:
         raise HTTPException(503, "Lane storage unavailable") from exc
     return JSONResponse({"id": digest}, headers=HEADERS)
 
@@ -49,7 +49,7 @@ async def read_messages(lane: str, request: Request):
     store = store_for(request, lane)
     try:
         rows = await asyncio.to_thread(store.read, lane)
-    except SQLAlchemyError as exc:
+    except LaneUnavailable as exc:
         raise HTTPException(503, "Lane storage unavailable") from exc
     return JSONResponse({"messages": [{"id": row["id"], "ciphertext": base64.b64encode(row["ciphertext"]).decode("ascii")}
                                      for row in rows]}, headers=HEADERS)
