@@ -323,7 +323,8 @@ def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
     def append():
         return source.append(source.scope, AT, fence, [grant], w.cancel, refresh=w.refresh)
     if case in ('before-read', 'before-commit'):
-        assert append()
+        result = append()
+        assert result is True
         assert commits == [AT + 1]
         assert verified == ([AT, AT + 1] if case == 'before-commit' else [AT + 1])
         w.refresh.assert_called_once_with()
