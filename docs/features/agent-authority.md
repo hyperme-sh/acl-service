@@ -34,3 +34,5 @@ authenticates that read. Missing configuration
 denies access. This service cannot append or advance floors. ACL checks the
 forum against the partition and returns only the requested active signed
 grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.
+
+Plane-only snapshots return currentKey from the verified owner chain alongside the original principal and signed record. Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY or S3RCH_PLANE_ACL_SUBJECT is a service configuration error. Logs name the variable only.

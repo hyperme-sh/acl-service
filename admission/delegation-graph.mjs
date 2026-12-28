@@ -169,7 +169,10 @@ export function delegationGraph(accounts, contextFor, now, graph) {
       if (next) advanced[id] = next;
     }
     const result = {grant: {principal, agent, scopes, expiresAt}, floors: advanced};
-    if (graph.agentRequest.includeRecord === true) result.record = found.record;
+    if (graph.agentRequest.includeRecord === true) {
+      result.record = found.record;
+      result.currentKey = resolved.get(principal).ownerHead.currentKey;
+    }
     return result;
   }
   if (graph.publication !== undefined) {

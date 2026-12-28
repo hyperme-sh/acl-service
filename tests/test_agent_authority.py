@@ -104,11 +104,14 @@ def test_squad_selects_only_verified_grant_without_writes(monkeypatch, domain):
     bindings = {(tenant, ISSUER_SUBJECT): SimpleNamespace(source=issuer)}
     owner = ".".join([base64.urlsafe_b64encode(bytes.fromhex("a"*96)).decode()] * 2)
     scope = "squad_" + hashlib.sha256(owner.encode()).hexdigest() + "_" + FORUM[-32:]
-    monkeypatch.setenv("S3RCH_PLANE_ACL_SUBJECT", "plane")
-    for subject, key in (("service", scope), ("plane", scope[:-1] + "0")):
+    monkeypatch.setenv("S3RCH_PLANE_ACL_SUBJECT", "invalid")
+    with pytest.raises(RuntimeError):
+        authority.squad_binding(bindings, tenant, "invalid", scope, SELECTOR)
+    monkeypatch.setenv("S3RCH_PLANE_ACL_SUBJECT", "test-s3rch-plane")
+    for subject, key in (("service", scope), ("test-s3rch-plane", scope[:-1] + "0")):
         with pytest.raises(AdmissionRejected):
             authority.squad_binding(bindings, tenant, subject, key, SELECTOR)
-    config = authority.squad_binding(bindings, tenant, "plane", scope, SELECTOR)
+    config = authority.squad_binding(bindings, tenant, "test-s3rch-plane", scope, SELECTOR)
     monkeypatch.setattr(authority, "time", SimpleNamespace(time=lambda: 123))
     row = dict(accounts=[], floors={}, revision=1)
     call = Mock(return_value=row)
@@ -116,10 +119,10 @@ def test_squad_selects_only_verified_grant_without_writes(monkeypatch, domain):
     monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}}, None, None))
     monkeypatch.setattr(authority, "_accounts", lambda _: ({owner: {}}, {owner: 0}))
     record = dict(GRANT, sig="signed")
-    verify = Mock(return_value=dict(grant=GRANT, floors={}, record=record))
+    verify = Mock(return_value=dict(grant=GRANT, floors={}, currentKey="successor", record=record))
     monkeypatch.setattr(authority, "_verify", verify)
     result = authority.resolve(config, SELECTOR, Mock())
-    assert result["snapshot"] == dict(completeThrough=123, audience="https://test.s3r.ch",
+    assert result["snapshot"] == dict(currentKey="successor", completeThrough=123, audience="https://test.s3r.ch",
                                      rows=[dict(kind="delegation", record=record)])
     assert verify.call_args.args[4] == dict(SELECTOR, includeRecord=True)
     assert [c.args[0] for c in call.call_args_list] == ["statements/delegation-read"] * 2
@@ -129,7 +132,7 @@ def test_squad_selects_only_verified_grant_without_writes(monkeypatch, domain):
 
 
 @pytest.mark.asyncio
-async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, domain):
+async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, domain, caplog):
     from acl_service.interfaces.api.agent_authority_routes import squad_router
 
     app = FastAPI()
@@ -151,3 +154,8 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
             response = await client.post(path + "snapshot", headers=headers | change, json=SELECTOR)
             assert response.status_code == 403
         resolver.assert_called_once()
+        for bad in ("", "INVALID_PRIVATE_VALUE", "B"*64):
+            monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", bad)
+            assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 503
+        assert "S3RCH_TEST_PLANE_LOOKUP_KEY" in caplog.text
+        assert "INVALID_PRIVATE_VALUE" not in caplog.text
