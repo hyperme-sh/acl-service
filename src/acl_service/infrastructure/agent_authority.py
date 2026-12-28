@@ -43,7 +43,12 @@ def binding(bindings, tenant, subject):
 def squad_binding(bindings, tenant, subject, scope, selector):
     from acl_service.staged_identity import ISSUER_SUBJECT, TEST_TENANT
     expected = os.getenv("S3RCH_PLANE_ACL_SUBJECT")
-    _require(expected and expected == subject and str(tenant) == TEST_TENANT
+    import logging
+    from acl_service.staged_identity import PLANE_SUBJECT
+    if expected != PLANE_SUBJECT or expected == os.getenv("S3RCH_AGENT_ACL_SUBJECT"):
+        logging.getLogger(__name__).error("Missing or invalid S3RCH_PLANE_ACL_SUBJECT")
+        raise RuntimeError("Squad authority unavailable")
+    _require(expected == subject and str(tenant) == TEST_TENANT
              and expected not in (ISSUER_SUBJECT, os.getenv("S3RCH_AGENT_ACL_SUBJECT")))
     _protected_forum(selector["forum"], scope)
     entry = (bindings or {}).get((tenant, ISSUER_SUBJECT))
@@ -94,7 +99,7 @@ def resolve(config, selector, cancel):
         if confirmed != row or row["floors"] | advanced != row["floors"]:
             raise HistoryConflict("Squad journal changed")
         guard()
-        return dict(snapshot=dict(completeThrough=at, audience=config.audience,
+        return dict(snapshot=dict(currentKey=projection["currentKey"], completeThrough=at, audience=config.audience,
                                   rows=[dict(kind="delegation", record=projection["record"])]))
     saved = plane_journal.request("statements/commit", context, scope=config.scope,
         expectedRevision=row["revision"], expectedCheckpoint=row["checkpoint"],
