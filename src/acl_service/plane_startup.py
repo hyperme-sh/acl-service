@@ -46,6 +46,7 @@ def squad_routes(app):
     app.state.browser_slots = asyncio.Semaphore(2)
     app.state.credential_slots = asyncio.Semaphore(2)
     app.state.statement_slots = asyncio.Semaphore(2)
+    app.state.delegation_slots = app.state.statement_slots
     app.state.agent_authority_slots = asyncio.Semaphore(2)
     app.include_router(squad_router, prefix="/api/v1")
     app.include_router(delegations, prefix="/api/v1", dependencies=[Depends(browser_squad)])
