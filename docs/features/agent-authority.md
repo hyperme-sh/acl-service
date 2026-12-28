@@ -36,3 +36,5 @@ forum against the partition and returns only the requested active signed
 grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.
 
 Plane-only snapshots return currentKey from the verified owner chain alongside the original principal and signed record. Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY or S3RCH_PLANE_ACL_SUBJECT is a service configuration error. Logs name the variable only.
+
+TEST Squad delegation append may cross one UTC boundary before commit. ACL refreshes browser authority, re-reads the journal, compares the original fence and verifies signatures at the new time. It never retries an attempted commit.

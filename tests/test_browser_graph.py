@@ -281,3 +281,53 @@ def test_squad_conflict_stays_closed(create_window, case):
         w.source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
     assert w.refresh.call_count == int(case in ('changed', 'twice'))
     assert w.initialize.call_count == (0 if case == 'stale' else 2 if case == 'twice' else 1)
+
+
+@pytest.mark.parametrize('case', ['before-read', 'before-commit', 'changed', 'stale', 'commit-conflict', 'late'])
+def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
+    w = create_window
+    source = replace(w.source, row_field='delegationRows')
+    doc = dict(forum=source.forum, rotationMode='owner-chain', policy=source.browser.trust,
+               policyUntil=AT+60, rows=w.body['rows'])
+    raw = graph._encoded(doc)
+    digest = source.browser.authority_digest
+    grant = dict(kind='delegation', record=dict(principal=OWNER))
+    def response(revision, data):
+        inner = hashlib.sha256(graph._encoded(revision) + NONCE + data).digest()
+        checkpoint = hashlib.sha256(graph._encoded([source.tenant, source.scope]) + inner).hexdigest()
+        return dict(tenant=source.tenant, scope=source.scope, accounts=[], floors={OWNER: FLOOR},
+                    revision=revision, nonce=_encode(NONCE), checkpoint=checkpoint,
+                    document=_encode(data), authorityDigest=digest)
+    row = response(1, raw)
+    fence = source._fence(row, AT, raw, NONCE)
+    commits, verified = [], []
+    def request(operation, context, **values):
+        if operation == 'statements/read':
+            return response(2, raw) if case == 'stale' else row
+        commits.append(context['evaluatedAt'])
+        if case == 'commit-conflict':
+            w.clock.return_value = AT + 1
+            raise HistoryConflict('commit refused')
+        return response(2, base64.b64decode(values['document']))
+    def verify(self, accounts, held, at, rows):
+        verified.append(at)
+        if case == 'before-commit':
+            w.clock.return_value = AT + 1
+        return dict(snapshot=dict(completeThrough=at, rows=rows), heads={})
+    monkeypatch.setattr(graph.plane_journal, 'request', request)
+    monkeypatch.setattr(graph.BrowserGraph, '_verify', verify)
+    if case not in ('before-commit', 'commit-conflict'):
+        w.clock.return_value = AT + (2 if case == 'late' else 1)
+    if case == 'changed':
+        w.refresh.return_value = replace(source.browser, authority_digest='b'*64)
+    def append():
+        return source.append(source.scope, AT, fence, [grant], w.cancel, refresh=w.refresh)
+    if case in ('before-read', 'before-commit'):
+        assert append()
+        assert commits == [AT + 1]
+        assert verified == ([AT, AT + 1] if case == 'before-commit' else [AT + 1])
+        w.refresh.assert_called_once_with()
+    else:
+        with pytest.raises(HistoryConflict):
+            append()
+        assert commits == ([AT] if case == 'commit-conflict' else [])

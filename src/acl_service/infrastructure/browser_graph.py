@@ -24,6 +24,10 @@ CONFIG = 'S3RCH_ACL_FORUM_BINDINGS_FILE'
 MAX_BYTES = 4 * 1024 * 1024
 
 
+class _AppendRollover(HistoryConflict):
+    """Only raised before a TEST delegation write reaches Plane."""
+
+
 class _CreateRollover(HistoryConflict):
     """A verified create reached the next UTC second during initialization."""
 
@@ -295,9 +299,14 @@ class BrowserGraph:
         _require(len(verified['retainedRows']) == len(doc['rows']) + len(rows))
         return verified
 
-    def _evaluate(self, scope, at, cancel, rows, expected, operation=None):
-        _require(scope == self.scope and type(at) is int)
+    def _before_write(self, at, cancel, rollover):
+        if rollover and int(self.clock()) == at + 1:
+            raise _AppendRollover('Squad delegation crossed UTC boundary')
         self._guard(at, cancel)
+
+    def _evaluate(self, scope, at, cancel, rows, expected, operation=None, fence_at=None, rollover=False):
+        _require(scope == self.scope and type(at) is int)
+        self._before_write(at, cancel, rollover)
         context = dict(tenant=self.tenant, source=self.browser.source, evaluatedAt=at)
         if operation == 'create':
             return self._initialize(context, rows, cancel)
@@ -316,7 +325,7 @@ class BrowserGraph:
         if self.forum is None:
             _protected_forum(doc.get('forum'), self.scope)
         _require(doc.get('policy') == self.browser.trust)
-        fence = self._fence(row, at, raw, nonce)
+        fence = self._fence(row, at if fence_at is None else fence_at, raw, nonce)
         if rows and not hmac.compare_digest(fence, expected):
             raise HistoryConflict('forum snapshot changed')
         accounts, observed = _accounts(row['accounts'])
@@ -348,7 +357,7 @@ class BrowserGraph:
                 updated = _encoded(doc | {self.row_field: retained})
                 _require(len(updated) <= MAX_BYTES)
                 changes['document'] = base64.b64encode(updated).decode()
-        self._guard(at, cancel)
+        self._before_write(at, cancel, rollover)
         saved = plane_journal.request('statements/commit', context, **changes, **reader)
         revision = row['revision'] + int('document' in changes)
         inner = hashlib.sha256(_encoded(revision) + nonce + updated).digest()
@@ -359,9 +368,9 @@ class BrowserGraph:
         self._guard(at, cancel)
         return True if rows else {'snapshot': snapshot, 'fence': fence}
 
-    def _operation(self, *args):
+    def _operation(self, *args, **kwargs):
         try:
-            return self._evaluate(*args)
+            return self._evaluate(*args, **kwargs)
         except (AdmissionRejected, HistoryConflict):
             raise
         except (KeyError, TypeError, ValueError, RecursionError, TimeoutExpired, OSError):
@@ -370,10 +379,21 @@ class BrowserGraph:
     def read(self, scope, at, cancel, *, owner_chain=False):
         return self._operation(scope, at, cancel, [], None)
 
-    def append(self, scope, at, fence, rows, cancel):
+    def append(self, scope, at, fence, rows, cancel, *, refresh=None):
         _require(isinstance(fence, str) and re.fullmatch('[0-9a-f]{64}', fence)
                  and type(rows) is list and 1 <= len(rows) <= 65 and len(_encoded(rows)) <= 65536)
         field = 'principal' if self.row_field == 'delegationRows' else 'owner'
         _require(all(type(row) is dict and type(row.get('record')) is dict
                      and row['record'].get(field) == self.browser.principal for row in rows))
-        return self._operation(scope, at, cancel, rows, fence)
+        rollover = (refresh is not None and self.row_field == 'delegationRows'
+                    and os.getenv('S3RCH_TEST_SQUAD_CREATION') == 'true' and bool(self._reader()))
+        try:
+            return self._operation(scope, at, cancel, rows, fence, rollover=rollover)
+        except _AppendRollover:
+            cancel()
+            fresh = refresh()
+            if fresh != self.browser:
+                raise HistoryConflict('Squad authority changed') from None
+            # Recompute the original fence against the freshly read journal.
+            # All authorization and signature checks use the new second.
+            return replace(self, browser=fresh)._operation(scope, at + 1, cancel, rows, fence, fence_at=at)
