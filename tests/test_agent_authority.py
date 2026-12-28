@@ -137,21 +137,17 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
     app.state.credential_bindings = domain.bindings
     app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
     app.state.agent_authority_slots = asyncio.Semaphore(1)
-    user = SimpleNamespace(sub="plane", scopes=["acl:delegations:read"])
-    claims = dict(sub="plane", azp="controlplane-api-key", spanopticon_auth="api_key")
-    app.dependency_overrides[require_matched_tenant] = lambda: domain.tenant
-    app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[get_access_token_claims] = lambda: claims
+    from acl_service.plane_startup import TEST_TENANT
+    monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "b"*64)
+    headers = {"X-Tenant-ID": TEST_TENANT, "X-Api-Key": "b"*64}
     resolver = Mock(return_value={"snapshot": {"rows": []}})
     monkeypatch.setattr(authority, "resolve", resolver)
     monkeypatch.setattr(authority, "squad_binding", Mock(return_value=domain.config))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
-        path = "/acl/sociacl/agent-authority/scope/"
-        assert (await client.post(path + "snapshot", json=SELECTOR)).status_code == 200
-        assert (await client.post(path + "append", json=SELECTOR)).status_code == 404
-        claims["sub"] = "another"
-        assert (await client.post(path + "snapshot", json=SELECTOR)).status_code == 403
-        claims["sub"] = user.sub
-        user.scopes = ["acl:delegations:write"]
-        assert (await client.post(path + "snapshot", json=SELECTOR)).status_code == 403
+        path = "/internal/plane/scope/"
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 200
+        assert (await client.post(path + "append", headers=headers, json=SELECTOR)).status_code == 404
+        for change in ({"X-Tenant-ID": str(domain.tenant)}, {"X-Api-Key": "a"*64}, {"Origin": AUDIENCE}):
+            response = await client.post(path + "snapshot", headers=headers | change, json=SELECTOR)
+            assert response.status_code == 403
         resolver.assert_called_once()

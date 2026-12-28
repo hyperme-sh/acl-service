@@ -27,8 +27,10 @@ with the delegating owner's permissions.
 With TEST Squad creation enabled, the authenticated owner can snapshot and
 append delegation rows using the existing browser scopes and journal fences.
 Plane uses POST `/api/v1/acl/sociacl/agent-authority/{scope}/snapshot` with
-`forum` and `delegationId`. Set `S3RCH_PLANE_ACL_SUBJECT` to the distinct
-TEST Plane API-key subject with `acl:delegations:read`. Missing configuration
+`forum` and `delegationId`. Set `S3RCH_PLANE_ACL_SUBJECT` to `test-s3rch-plane`.
+The private 8446 listener maps this POST to `/internal/plane/{scope}/snapshot`.
+Only the dedicated `S3RCH_TEST_PLANE_LOOKUP_KEY` from FyberLabs/infra#5526
+authenticates that read. Missing configuration
 denies access. This service cannot append or advance floors. ACL checks the
 forum against the partition and returns only the requested active signed
 grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.

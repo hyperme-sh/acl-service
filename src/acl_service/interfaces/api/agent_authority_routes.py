@@ -2,6 +2,8 @@
 import asyncio
 import json
 import re
+import os
+import secrets
 import subprocess
 import threading
 from uuid import UUID
@@ -22,7 +24,7 @@ from acl_service.nightly import check_scope
 router = APIRouter(prefix="/acl/sociacl/agent-authority", tags=["SociACL"])
 
 
-squad_router = APIRouter(prefix="/acl/sociacl/agent-authority", tags=["SociACL"])
+squad_router = APIRouter(prefix="/internal/plane", tags=["SociACL"])
 
 
 async def _body(request):
@@ -48,24 +50,29 @@ async def _body(request):
 @router.post("/read")
 async def read(request: Request, tenant: UUID = Depends(require_matched_tenant),
                user: AuthMeResponse = Depends(get_current_user), claims: dict = Depends(get_access_token_claims)):
-    return await _lookup(request, tenant, user, claims, None)
-
-
-@squad_router.post("/{scope}/snapshot")
-async def snapshot(scope: str, request: Request, tenant: UUID = Depends(require_matched_tenant),
-                   user: AuthMeResponse = Depends(get_current_user), claims: dict = Depends(get_access_token_claims)):
-    if claims.get("sub") != user.sub:
-        raise refused(403, "Agent authority refused")
-    return await _lookup(request, tenant, user, claims, scope)
-
-
-async def _lookup(request, tenant, user, claims, scope):
-    check_scope(tenant, user.sub)
     if (claims.get("azp") != "controlplane-api-key" or claims.get("spanopticon_auth") != "api_key"
             or "acl:delegations:read" not in user.scopes):
         raise refused(403, "Agent authority refused")
+    return await _lookup(request, tenant, user.sub, None)
+
+
+@squad_router.post("/{scope}/snapshot")
+async def snapshot(scope: str, request: Request):
+    from acl_service.plane_startup import TEST_TENANT
+    expected = os.getenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "")
+    keys = request.headers.getlist("x-api-key")
+    if (request.headers.getlist("x-tenant-id") != [TEST_TENANT]
+            or any(h in request.headers for h in ("authorization", "origin", "cookie"))
+            or len(keys) != 1 or not re.fullmatch("[0-9a-f]{64}", expected)
+            or not secrets.compare_digest(keys[0].encode(), expected.encode())):
+        raise refused(403, "Agent authority refused")
+    return await _lookup(request, UUID(TEST_TENANT), "test-s3rch-plane", scope)
+
+
+async def _lookup(request, tenant, subject, scope):
+    check_scope(tenant, subject)
     state = request.app.state
-    if not state.rate_limiter.allow(tenant, user.sub) or state.agent_authority_slots.locked():
+    if not state.rate_limiter.allow(tenant, subject) or state.agent_authority_slots.locked():
         raise refused(429, "Agent authority busy")
     await state.agent_authority_slots.acquire()
     stopped, work = threading.Event(), None
@@ -73,15 +80,15 @@ async def _lookup(request, tenant, user, claims, scope):
     def guard():
         if stopped.is_set():
             raise HistoryConflict("Request expired")
-        check_scope(tenant, user.sub)
+        check_scope(tenant, subject)
 
     try:
         async with asyncio.timeout(4):
             selector = await _body(request)
             if scope is None:
-                config = agent_authority.binding(state.credential_bindings, tenant, user.sub)
+                config = agent_authority.binding(state.credential_bindings, tenant, subject)
             else:
-                config = agent_authority.squad_binding(state.credential_bindings, tenant, user.sub, scope, selector)
+                config = agent_authority.squad_binding(state.credential_bindings, tenant, subject, scope, selector)
             work = asyncio.create_task(asyncio.to_thread(agent_authority.resolve, config, selector, guard))
             result = await connected_result(request, work, stopped)
             return JSONResponse(result, headers=PRIVATE)
