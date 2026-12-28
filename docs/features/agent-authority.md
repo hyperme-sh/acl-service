@@ -21,3 +21,14 @@ forum, delegationId, principal, agent, scopes and expiresAt. Auth must
 still verify possession and consume the single-use challenge in Storage.
 Do not release a credential after an error or authorize object access
 with the delegating owner's permissions.
+
+## Staged TEST Squad journals
+
+With TEST Squad creation enabled, the authenticated owner can snapshot and
+append delegation rows using the existing browser scopes and journal fences.
+Plane uses POST `/api/v1/acl/sociacl/agent-authority/{scope}/snapshot` with
+`forum` and `delegationId`. Set `S3RCH_PLANE_ACL_SUBJECT` to the distinct
+TEST Plane API-key subject with `acl:delegations:read`. Missing configuration
+denies access. This service cannot append or advance floors. ACL checks the
+forum against the partition and returns only the requested active signed
+grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.

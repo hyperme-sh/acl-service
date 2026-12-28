@@ -135,6 +135,10 @@ test('protected forum journal uses current owner authority and retains cancellat
   const lookup = (rows, target = forum, delegationId = revoke.delegationId, floors = {}) =>
     run({...graph(rows), forum, statements, agentRequest: {forum: target, delegationId, floors}});
   const active = lookup([delegation]);
+  assert.equal(active.record, undefined);
+  const selected = run({...graph([delegation]), forum, statements,
+    agentRequest: {forum, delegationId: revoke.delegationId, floors: {}, includeRecord: true}});
+  assert.deepEqual(selected.record, delegation.record);
   assert.deepEqual(active.grant, {principal: body.principal, agent: body.agent,
     scopes: body.scopes, expiresAt: body.expiresAt});
   assert.deepEqual(lookup([delegation], forum, revoke.delegationId, active.floors), active);

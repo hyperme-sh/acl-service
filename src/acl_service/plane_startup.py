@@ -20,6 +20,8 @@ def squad_routes(app):
     from auth_service.deps import get_access_token_claims
     from controlplane_api.config import settings
     from acl_service.infrastructure.credential_bindings import load_credential_bindings
+    from acl_service.interfaces.api.agent_authority_routes import squad_router
+    from acl_service.interfaces.api.delegation_routes import router as delegations
     from acl_service.interfaces.api.credential_routes import issuer_router
     from acl_service.interfaces.api.statement_routes import router as statements
     from acl_service.middleware import TenantHeaderMiddleware
@@ -44,6 +46,9 @@ def squad_routes(app):
     app.state.browser_slots = asyncio.Semaphore(2)
     app.state.credential_slots = asyncio.Semaphore(2)
     app.state.statement_slots = asyncio.Semaphore(2)
+    app.state.agent_authority_slots = asyncio.Semaphore(2)
+    app.include_router(squad_router, prefix="/api/v1")
+    app.include_router(delegations, prefix="/api/v1", dependencies=[Depends(browser_squad)])
     app.include_router(issuer_router)
     app.include_router(statements, prefix="/api/v1", dependencies=[Depends(browser_squad)])
 

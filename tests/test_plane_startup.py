@@ -79,6 +79,10 @@ def test_staged_squad_uses_issuer_and_browser_routes(monkeypatch):
         create = dict(evaluatedAt=now, rows=[], forum="fixture")
         assert client.post(prefix + "/create", headers=headers, json=create).json() == {"ok": True}
         assert client.post(prefix + "/snapshot", headers=headers, json={"evaluatedAt": now}).json() == {"snapshot": {}}
+        delegation = prefix.replace("/statements/", "/delegations/")
+        claims["scope"] = "acl:delegations:read"
+        assert client.post(delegation + "/snapshot", headers=headers, json={"evaluatedAt": now}).json() == {"snapshot": {}}
+        assert client.post(delegation + "/append", headers=headers, json={}).status_code == 403
         claims["scope"] = "acl:statements:read"
         assert client.post(prefix + "/create", headers=headers, json=create).status_code == 403
         assert client.post("/api/v1/acl/sociacl/credential-source/read", headers=headers, json=body).status_code == 503

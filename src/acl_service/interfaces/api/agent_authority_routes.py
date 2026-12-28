@@ -22,6 +22,9 @@ from acl_service.nightly import check_scope
 router = APIRouter(prefix="/acl/sociacl/agent-authority", tags=["SociACL"])
 
 
+squad_router = APIRouter(prefix="/acl/sociacl/agent-authority", tags=["SociACL"])
+
+
 async def _body(request):
     if (request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
             or request.headers.get("content-encoding", "identity") != "identity"):
@@ -45,6 +48,18 @@ async def _body(request):
 @router.post("/read")
 async def read(request: Request, tenant: UUID = Depends(require_matched_tenant),
                user: AuthMeResponse = Depends(get_current_user), claims: dict = Depends(get_access_token_claims)):
+    return await _lookup(request, tenant, user, claims, None)
+
+
+@squad_router.post("/{scope}/snapshot")
+async def snapshot(scope: str, request: Request, tenant: UUID = Depends(require_matched_tenant),
+                   user: AuthMeResponse = Depends(get_current_user), claims: dict = Depends(get_access_token_claims)):
+    if claims.get("sub") != user.sub:
+        raise refused(403, "Agent authority refused")
+    return await _lookup(request, tenant, user, claims, scope)
+
+
+async def _lookup(request, tenant, user, claims, scope):
     check_scope(tenant, user.sub)
     if (claims.get("azp") != "controlplane-api-key" or claims.get("spanopticon_auth") != "api_key"
             or "acl:delegations:read" not in user.scopes):
@@ -61,9 +76,12 @@ async def read(request: Request, tenant: UUID = Depends(require_matched_tenant),
         check_scope(tenant, user.sub)
 
     try:
-        config = agent_authority.binding(state.credential_bindings, tenant, user.sub)
         async with asyncio.timeout(4):
             selector = await _body(request)
+            if scope is None:
+                config = agent_authority.binding(state.credential_bindings, tenant, user.sub)
+            else:
+                config = agent_authority.squad_binding(state.credential_bindings, tenant, user.sub, scope, selector)
             work = asyncio.create_task(asyncio.to_thread(agent_authority.resolve, config, selector, guard))
             result = await connected_result(request, work, stopped)
             return JSONResponse(result, headers=PRIVATE)

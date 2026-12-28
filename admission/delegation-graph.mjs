@@ -168,7 +168,9 @@ export function delegationGraph(accounts, contextFor, now, graph) {
         before ? {...ownerContext, ...before} : ownerContext));
       if (next) advanced[id] = next;
     }
-    return {grant: {principal, agent, scopes, expiresAt}, floors: advanced};
+    const result = {grant: {principal, agent, scopes, expiresAt}, floors: advanced};
+    if (graph.agentRequest.includeRecord === true) result.record = found.record;
+    return result;
   }
   if (graph.publication !== undefined) {
     const {tenant_id, bot_id, forum_id, task_id, assignment_id, session_id, delivery_id,
