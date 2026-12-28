@@ -7,7 +7,7 @@ import time
 
 from acl_service.domain.history_store import HistoryConflict
 from acl_service.infrastructure import plane_journal
-from acl_service.infrastructure.browser_graph import _decode, _require
+from acl_service.infrastructure.browser_graph import _decode, _protected_forum, _require
 from acl_service.infrastructure.issuer_credentials import IssuerCredentials, _accounts
 from acl_service.infrastructure.statement_bindings import _unique
 
@@ -20,6 +20,7 @@ class Binding:
     scope: str
     parent: str
     audience: str
+    squad: bool = False
 
 
 def binding(bindings, tenant, subject):
@@ -37,6 +38,18 @@ def binding(bindings, tenant, subject):
     if not entry or not isinstance(entry.source, IssuerCredentials) or entry.source.tenant != str(tenant):
         raise RuntimeError("Agent authority unavailable")
     return Binding(entry.source, scope, parent, origin)
+
+
+def squad_binding(bindings, tenant, subject, scope, selector):
+    from acl_service.staged_identity import ISSUER_SUBJECT, TEST_TENANT
+    expected = os.getenv("S3RCH_PLANE_ACL_SUBJECT")
+    _require(expected and expected == subject and str(tenant) == TEST_TENANT
+             and expected not in (ISSUER_SUBJECT, os.getenv("S3RCH_AGENT_ACL_SUBJECT")))
+    _protected_forum(selector["forum"], scope)
+    entry = (bindings or {}).get((tenant, ISSUER_SUBJECT))
+    if not entry or not isinstance(entry.source, IssuerCredentials) or entry.source.tenant != TEST_TENANT:
+        raise RuntimeError("Squad authority unavailable")
+    return Binding(entry.source, scope, selector["forum"], "https://test.s3r.ch", squad=True)
 
 
 def _verify(accounts, doc, at, audience, selector, floors):
@@ -63,16 +76,26 @@ def resolve(config, selector, cancel):
             raise HistoryConflict("Agent authority changed")
 
     guard()
-    row = plane_journal.request("statements/read", context, scope=config.scope)
+    operation = "statements/delegation-read" if config.squad else "statements/read"
+    row = plane_journal.request(operation, context, scope=config.scope)
     doc, _, _ = _decode(row, config.parent, at)
     _require(doc["policy"] == policy["trust"])
     accounts, observed = _accounts(row["accounts"])
     _require(not any(observed.values()))
     guard()
+    if config.squad:
+        selector = dict(selector, includeRecord=True)
     projection = _verify(accounts, doc, at, config.audience, selector, row["floors"])
     grant, advanced = projection["grant"], projection["floors"]
     _require(set(grant) == {"principal", "agent", "scopes", "expiresAt"} and grant["expiresAt"] > at)
     guard()
+    if config.squad:
+        confirmed = plane_journal.request(operation, context, scope=config.scope)
+        if confirmed != row or row["floors"] | advanced != row["floors"]:
+            raise HistoryConflict("Squad journal changed")
+        guard()
+        return dict(snapshot=dict(completeThrough=at, audience=config.audience,
+                                  rows=[dict(kind="delegation", record=projection["record"])]))
     saved = plane_journal.request("statements/commit", context, scope=config.scope,
         expectedRevision=row["revision"], expectedCheckpoint=row["checkpoint"],
         expectedFloors=row["floors"], floors=advanced, authorityDigest=row["authorityDigest"])

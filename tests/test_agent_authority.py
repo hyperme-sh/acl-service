@@ -90,3 +90,64 @@ async def test_private_service_subject_and_binding(monkeypatch, domain):
         claims["azp"] = "s3rch-web"
         assert (await send()).status_code == 403
         resolver.assert_called_once()
+
+
+def test_squad_selects_only_verified_grant_without_writes(monkeypatch, domain):
+    import base64
+    import hashlib
+    from uuid import UUID
+    from acl_service.plane_startup import TEST_TENANT, ISSUER_SUBJECT
+
+    tenant = UUID(TEST_TENANT)
+    issuer = domain.config.issuer
+    issuer.tenant = TEST_TENANT
+    bindings = {(tenant, ISSUER_SUBJECT): SimpleNamespace(source=issuer)}
+    owner = ".".join([base64.urlsafe_b64encode(bytes.fromhex("a"*96)).decode()] * 2)
+    scope = "squad_" + hashlib.sha256(owner.encode()).hexdigest() + "_" + FORUM[-32:]
+    monkeypatch.setenv("S3RCH_PLANE_ACL_SUBJECT", "plane")
+    for subject, key in (("service", scope), ("plane", scope[:-1] + "0")):
+        with pytest.raises(AdmissionRejected):
+            authority.squad_binding(bindings, tenant, subject, key, SELECTOR)
+    config = authority.squad_binding(bindings, tenant, "plane", scope, SELECTOR)
+    monkeypatch.setattr(authority, "time", SimpleNamespace(time=lambda: 123))
+    row = dict(accounts=[], floors={}, revision=1)
+    call = Mock(return_value=row)
+    monkeypatch.setattr(authority.plane_journal, "request", call)
+    monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}}, None, None))
+    monkeypatch.setattr(authority, "_accounts", lambda _: ({owner: {}}, {owner: 0}))
+    record = dict(GRANT, sig="signed")
+    verify = Mock(return_value=dict(grant=GRANT, floors={}, record=record))
+    monkeypatch.setattr(authority, "_verify", verify)
+    result = authority.resolve(config, SELECTOR, Mock())
+    assert result["snapshot"] == dict(completeThrough=123, audience="https://test.s3r.ch",
+                                     rows=[dict(kind="delegation", record=record)])
+    assert verify.call_args.args[4] == dict(SELECTOR, includeRecord=True)
+    assert [c.args[0] for c in call.call_args_list] == ["statements/delegation-read"] * 2
+    call.side_effect = [row, row | {"revision": 2}]
+    with pytest.raises(HistoryConflict):
+        authority.resolve(config, SELECTOR, Mock())
+
+
+@pytest.mark.asyncio
+async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, domain):
+    from acl_service.interfaces.api.agent_authority_routes import squad_router
+
+    app = FastAPI()
+    app.include_router(squad_router)
+    app.state.credential_bindings = domain.bindings
+    app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+    app.state.agent_authority_slots = asyncio.Semaphore(1)
+    from acl_service.plane_startup import TEST_TENANT
+    monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "b"*64)
+    headers = {"X-Tenant-ID": TEST_TENANT, "X-Api-Key": "b"*64}
+    resolver = Mock(return_value={"snapshot": {"rows": []}})
+    monkeypatch.setattr(authority, "resolve", resolver)
+    monkeypatch.setattr(authority, "squad_binding", Mock(return_value=domain.config))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
+        path = "/internal/plane/scope/"
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 200
+        assert (await client.post(path + "append", headers=headers, json=SELECTOR)).status_code == 404
+        for change in ({"X-Tenant-ID": str(domain.tenant)}, {"X-Api-Key": "a"*64}, {"Origin": AUDIENCE}):
+            response = await client.post(path + "snapshot", headers=headers | change, json=SELECTOR)
+            assert response.status_code == 403
+        resolver.assert_called_once()
