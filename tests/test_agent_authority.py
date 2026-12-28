@@ -126,3 +126,32 @@ def test_squad_selects_only_verified_grant_without_writes(monkeypatch, domain):
     call.side_effect = [row, row | {"revision": 2}]
     with pytest.raises(HistoryConflict):
         authority.resolve(config, SELECTOR, Mock())
+
+
+@pytest.mark.asyncio
+async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, domain):
+    from acl_service.interfaces.api.agent_authority_routes import squad_router
+
+    app = FastAPI()
+    app.include_router(squad_router)
+    app.state.credential_bindings = domain.bindings
+    app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+    app.state.agent_authority_slots = asyncio.Semaphore(1)
+    user = SimpleNamespace(sub="plane", scopes=["acl:delegations:read"])
+    claims = dict(sub="plane", azp="controlplane-api-key", spanopticon_auth="api_key")
+    app.dependency_overrides[require_matched_tenant] = lambda: domain.tenant
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_access_token_claims] = lambda: claims
+    resolver = Mock(return_value={"snapshot": {"rows": []}})
+    monkeypatch.setattr(authority, "resolve", resolver)
+    monkeypatch.setattr(authority, "squad_binding", Mock(return_value=domain.config))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
+        path = "/acl/sociacl/agent-authority/scope/"
+        assert (await client.post(path + "snapshot", json=SELECTOR)).status_code == 200
+        assert (await client.post(path + "append", json=SELECTOR)).status_code == 404
+        claims["sub"] = "another"
+        assert (await client.post(path + "snapshot", json=SELECTOR)).status_code == 403
+        claims["sub"] = user.sub
+        user.scopes = ["acl:delegations:write"]
+        assert (await client.post(path + "snapshot", json=SELECTOR)).status_code == 403
+        resolver.assert_called_once()
