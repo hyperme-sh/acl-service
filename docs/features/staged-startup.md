@@ -26,3 +26,7 @@ Reconciliation writes the creation grant and returns the person ID, mapping
 fingerprint, status and grant count. Each decision rechecks the current binding
 and Plane grant. Missing, conflicting or unavailable state cannot authorize a
 request. The service never opens a database session in staged mode.
+
+Staged reconciliation reports HTTP 503 when Auth or Plane is unavailable.
+A mapping conflict still returns 409. If the Auth status read fails, ACL
+stops before requesting a listing grant. ACL does not retry writes.
