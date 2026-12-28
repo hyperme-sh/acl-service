@@ -41,7 +41,7 @@ def binding(bindings, tenant, subject):
 
 
 def squad_binding(bindings, tenant, subject, scope, selector):
-    from acl_service.plane_startup import ISSUER_SUBJECT, TEST_TENANT
+    from acl_service.staged_identity import ISSUER_SUBJECT, TEST_TENANT
     expected = os.getenv("S3RCH_PLANE_ACL_SUBJECT")
     _require(expected and expected == subject and str(tenant) == TEST_TENANT
              and expected not in (ISSUER_SUBJECT, os.getenv("S3RCH_AGENT_ACL_SUBJECT")))

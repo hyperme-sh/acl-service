@@ -10,9 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 
-TEST_TENANT = "afee9b29-1706-5590-bbbf-e58df8945ac0"
-TEST_ISSUER = "https://auth.test.hyperme.sh/realms/controlplane"
-ISSUER_SUBJECT = "test-s3rch-keycloak"
+from acl_service.staged_identity import ISSUER_SUBJECT, TEST_ISSUER, TEST_TENANT
 
 
 def squad_routes(app):
