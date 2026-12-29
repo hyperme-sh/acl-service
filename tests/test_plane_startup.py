@@ -186,6 +186,21 @@ def test_staged_auth_refuses_different_subject_and_tenant(staged_owner, monkeypa
             auth.assert_awaited_once()
 
 
+@pytest.mark.parametrize("upstream,expected", [(503, 503), (409, 409)])
+def test_reconcile_stops_before_grant_on_auth_failure(staged_owner, upstream, expected):
+    import respx
+    from acl_service.staged_policy import STATUS_ORIGIN
+
+    with respx.mock, TestClient(create_app()) as client:
+        respx.post(STATUS_ORIGIN + "/auth/startup/status").respond(upstream, text="private")
+        response = client.post("/api/v1/internal/startup/reconcile",
+                               headers={"Authorization": "Bearer writer"},
+                               json={"mapping_sha256": staged_owner["mapping_sha256"]})
+        assert response.status_code == expected
+        assert "private" not in response.text
+        assert len(respx.calls) == 1
+
+
 def test_staged_reconcile_and_exact_permissions(staged_owner):
     import httpx
     import respx

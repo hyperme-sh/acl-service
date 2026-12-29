@@ -47,6 +47,8 @@ async def peer(client, method, url, authorization, *, tenant=False, **kwargs):
     if tenant:
         headers["X-Tenant-ID"] = TENANT
     response = await client.request(method, url, headers=headers, **kwargs)
+    if response.is_server_error:
+        raise HTTPException(503, "Startup policy upstream unavailable")
     if response.status_code != 200:
         raise ValueError
     data = response.json()
@@ -111,6 +113,8 @@ async def reconcile(command: Command, request: Request):
                 raise ValueError
         return {"status": "reconciled", "mapping_sha256": stamp,
                 "person_id": PERSON, "grant_count": len(grants) + 1}
+    except httpx.TransportError:
+        raise HTTPException(503, "Startup policy upstream unavailable") from None
     except (ValueError, KeyError, OSError, TypeError, AttributeError, httpx.HTTPError):
         raise HTTPException(409, "Startup mapping unavailable or conflicting") from None
 
