@@ -183,6 +183,13 @@ class BrowserGraph:
     def _advance(self, accounts, doc, at, floors):
         return self._validated_floor(self._resolution(accounts, doc, at, floors), floors)
 
+    def _verified_delegations(self, accounts, doc, at, rows, floors):
+        from delegation_source import DelegationSource
+        verified = DelegationSource._verify(
+            self, accounts, doc, at, rows, True,
+            browser_resolution=self._resolution_input(doc['rows'], floors))
+        return verified, self._validated_floor(verified['resolution'], floors)
+
     def _verified_squad(self, accounts, doc, at, rows, floors):
         from statement_source import StatementSource
         verified = StatementSource._verify_statement_graph(
@@ -222,7 +229,12 @@ class BrowserGraph:
         if self._reader():
             lookup = enrollment_lookup(dict(kind='oidc', iss=os.environ['S3RCH_ACL_ENROLLMENT_ISSUER'],
                                             tenant=self.tenant, sub=self.browser.subject), self.tenant)
-        result = self.browser.credentials._request('read', context, **lookup)
+        try:
+            result = self.browser.credentials._request('read', context, **lookup)
+        except HistoryConflict as exc:
+            if lookup and int(self.clock()) == at + 1:
+                raise _CreateRollover('credential read') from exc
+            raise
         digest = self.browser.authority_digest
         if result['authorityDigest'] != digest:
             raise HistoryConflict('credential changed')
@@ -306,6 +318,9 @@ class BrowserGraph:
 
     def _evaluate(self, scope, at, cancel, rows, expected, operation=None, fence_at=None, rollover=False):
         _require(scope == self.scope and type(at) is int)
+        if (operation == 'create' and self._reader() and getattr(self.browser, 'started_at', None) == at
+                and int(self.clock()) == at + 1):
+            raise _CreateRollover('credential binding')
         self._before_write(at, cancel, rollover)
         context = dict(tenant=self.tenant, source=self.browser.source, evaluatedAt=at)
         if operation == 'create':
@@ -318,7 +333,12 @@ class BrowserGraph:
                      and all(r['record'].get('accessor') == target
                              and r['record'].get('object') == self.forum for r in rows))
             reader['grantTarget'] = target
-        row = plane_journal.request('statements/read', context, scope=scope, **reader)
+        try:
+            row = plane_journal.request('statements/read', context, scope=scope, **reader)
+        except HistoryConflict as exc:
+            if rollover and int(self.clock()) == at + 1:
+                raise _AppendRollover('journal read') from exc
+            raise
         if row.get('scope') != scope or (not reader and row.get('authorityDigest') != self.browser.authority_digest):
             raise HistoryConflict('forum authority changed')
         doc, raw, nonce = _decode(row, self.forum, at)
@@ -336,7 +356,9 @@ class BrowserGraph:
                      and re.fullmatch('[0-9a-f]{64}', row['grantDigest']))
             accounts.update(proposed)
             reader['grantDigest'] = row['grantDigest']
-        if reader and self.row_field == 'rows' and not rows and operation is None:
+        if reader and self.row_field == 'delegationRows' and operation is None:
+            verified, floors = self._verified_delegations(accounts, doc, at, rows, row['floors'])
+        elif reader and self.row_field == 'rows' and not rows and operation is None:
             verified, floors = self._verified_squad(accounts, doc, at, rows, row['floors'])
         else:
             floors = self._advance(accounts, doc, at, row['floors'])

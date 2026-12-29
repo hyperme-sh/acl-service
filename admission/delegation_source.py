@@ -33,7 +33,7 @@ class DelegationSource(StatementSource):
             return fence
         return hmac.new(row[1], b"forum-delegation-v1:" + bytes.fromhex(fence), hashlib.sha256).hexdigest()
 
-    def _verify(self, accounts, doc, at, candidates, statement_only, publication=None):
+    def _verify(self, accounts, doc, at, candidates, statement_only, publication=None, *, browser_resolution=None):
         principal = next(iter(accounts))
         account = accounts[principal]
         verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
@@ -44,6 +44,10 @@ class DelegationSource(StatementSource):
                 raise ValueError("Forum delegation requires owner-chain history")
             graph = {"audience": self.audience, "rows": doc.get(self.row_field, []),
                      "candidates": candidates, "forum": doc["forum"], "statements": doc["rows"]}
+        if browser_resolution is not None:
+            if self.audience is None or publication is not None:
+                raise ValueError("Expected a protected browser forum")
+            graph["browserResolution"] = browser_resolution
         if publication is not None:
             graph["publication"] = publication
         return json.loads(verifier._run_verifier(

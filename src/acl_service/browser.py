@@ -2,7 +2,7 @@
 import re
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from anyio import to_thread
@@ -29,6 +29,7 @@ class Browser:
     policy_at: object
     expires: int
     credentials: object = None
+    started_at: int | None = field(default=None, compare=False)
 
     @property
     def trust(self):
@@ -84,7 +85,19 @@ def _validate(request, claims, tenant, names):
     return scopes
 
 
-def _resolve(source, claims, tenant, scopes):
+def _bind_squad(source, claims, tenant, scopes):
+    started = int(time.time())
+    try:
+        return _resolve(source, claims, tenant, scopes, started)
+    except HistoryConflict:
+        if int(time.time()) != started + 1:
+            raise
+        # No journal operation has run. Re-read the complete credential and
+        # compare both keys with the verified bearer before granting access.
+        return _resolve(source, claims, tenant, scopes, started)
+
+
+def _resolve(source, claims, tenant, scopes, started=None):
     credential = dict(kind='oidc', iss=claims['iss'], tenant=str(tenant), sub=claims['sub'])
     at = int(time.time())
     projection, digest, policy = source.read_bound(credential, at, lambda: None)
@@ -92,7 +105,7 @@ def _resolve(source, claims, tenant, scopes):
             or projection['tenant'] != str(tenant) or projection['credential'] != credential):
         raise AdmissionRejected('Browser authority refused')
     browser = Browser(tenant, projection['source'], claims['sub'], claims['principal'], claims['currentKey'],
-                      scopes, digest, policy, source.policy_at, claims['exp'], source)
+                      scopes, digest, policy, source.policy_at, claims['exp'], source, started)
     browser.guard(at)
     return browser
 
@@ -115,9 +128,13 @@ async def bind(request, claims):
     # Independent from both issuer workers and the downstream collection quota.
     if not state.browser_limiter.allow(tenant, claims['sub']) or state.browser_slots.locked():
         raise HTTPException(429, 'Browser authority busy')
+    from acl_service.staged_identity import TEST_ISSUER, TEST_TENANT
+    squad = (os.getenv('S3RCH_TEST_SQUAD_CREATION') == 'true' and str(tenant) == TEST_TENANT
+             and claims['iss'] == TEST_ISSUER and request.url.path.endswith(('/create', '/append'))
+             and '/squad_' in request.url.path)
     async with state.browser_slots:
         try:
-            request.state.browser = await to_thread.run_sync(_resolve, binding.source, claims, tenant, scopes)
+            request.state.browser = await to_thread.run_sync(_bind_squad if squad else _resolve, binding.source, claims, tenant, scopes)
         except AdmissionRejected:
             raise HTTPException(403, 'Browser authority refused') from None
         except HistoryConflict:
