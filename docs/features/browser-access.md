@@ -43,3 +43,12 @@ The browser still needs verified SEA claims and the operation's scope.
 The private lookup still requires its separate issuer credential.
 Staged mode refuses PostgreSQL bindings before opening settings, keeps
 general readiness false and leaves other ACL collections unavailable.
+
+### TEST Squad authority windows
+
+For TEST creation and append, a credential lookup crossing a UTC second
+can restart once before journal access. ACL checks the fresh projection
+against both bearer keys. Creation only carries the identical signed input
+forward when binding started in the requested second. Delegation snapshots
+and appends check the owner floor and signed graph in one single-use verifier.
+The original fence remains mandatory and ACL never retries a delegation commit.

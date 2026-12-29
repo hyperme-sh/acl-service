@@ -130,6 +130,7 @@ class HistoryAdmission:
         data = json.dumps(payload, allow_nan=False).encode()
         if os.getenv("S3RCH_TEST_SQUAD_CREATION") == "true" and (
             inputs.get("credentialClaims") is True or "browserResolution" in inputs.get("graph", {})
+            or "browserResolution" in inputs.get("agentGraph", {})
         ):
             return _browser_verifiers.run(data)
         result = subprocess.run(_VERIFIER, input=data, timeout=10, check=False, stdout=subprocess.PIPE)

@@ -120,6 +120,15 @@ async function verify({principal, trust, now, genesis, entries, record, grant, s
   if (credentialLookup) return JSON.stringify(credentialGraph(accounts, contextFor, now, credentialLookup, credentialClaims === true));
   if (graph?.browserResolution !== undefined) return verifyBrowserGraph(accounts, contextFor, now, graph);
   if (graph) return JSON.stringify(statementGraph(accounts, contextFor, now, graph));
+  if (agentGraph?.browserResolution !== undefined) {
+    const {browserResolution, ...input} = agentGraph;
+    if (!input.forum || input.publication || input.agentRequest) throw Error('invalid-delegation-resolution');
+    const resolution = statementGraph(accounts, contextFor, now, {
+      forum: input.forum, rotationMode: 'owner-chain', statementOnly: false,
+      rows: input.statements, candidates: [], ownerResolution: browserResolution,
+    });
+    return JSON.stringify({...delegationGraph(accounts, contextFor, now, input), resolution});
+  }
   if (agentGraph) return JSON.stringify(delegationGraph(accounts, contextFor, now, agentGraph));
   const groupRequest = [
     ['groupMemberStateAuthority', groupMemberStateGraph],

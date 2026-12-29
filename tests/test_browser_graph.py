@@ -283,7 +283,7 @@ def test_squad_conflict_stays_closed(create_window, case):
     assert w.initialize.call_count == (0 if case == 'stale' else 2 if case == 'twice' else 1)
 
 
-@pytest.mark.parametrize('case', ['before-read', 'before-commit', 'changed', 'stale', 'commit-conflict', 'late'])
+@pytest.mark.parametrize('case', ['journal-read', 'before-read', 'before-commit', 'changed', 'stale', 'commit-conflict', 'late'])
 def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
     w = create_window
     source = replace(w.source, row_field='delegationRows')
@@ -303,6 +303,9 @@ def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
     commits, verified = [], []
     def request(operation, context, **values):
         if operation == 'statements/read':
+            if case == 'journal-read' and context['evaluatedAt'] == AT:
+                w.clock.return_value = AT + 1
+                raise HistoryConflict('journal read expired')
             return response(2, raw) if case == 'stale' else row
         commits.append(context['evaluatedAt'])
         if case == 'commit-conflict':
@@ -315,14 +318,16 @@ def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
             w.clock.return_value = AT + 1
         return dict(snapshot=dict(completeThrough=at, rows=rows), heads={})
     monkeypatch.setattr(graph.plane_journal, 'request', request)
-    monkeypatch.setattr(graph.BrowserGraph, '_verify', verify)
-    if case not in ('before-commit', 'commit-conflict'):
+    monkeypatch.setattr(graph.BrowserGraph, '_verified_delegations',
+                        lambda self, accounts, held, at, rows, floors:
+                        (verify(self, accounts, held, at, rows), floors))
+    if case not in ('journal-read', 'before-commit', 'commit-conflict'):
         w.clock.return_value = AT + (2 if case == 'late' else 1)
     if case == 'changed':
         w.refresh.return_value = replace(source.browser, authority_digest='b'*64)
     def append():
         return source.append(source.scope, AT, fence, [grant], w.cancel, refresh=w.refresh)
-    if case in ('before-read', 'before-commit'):
+    if case in ('journal-read', 'before-read', 'before-commit'):
         result = append()
         assert result is True
         assert commits == [AT + 1]
@@ -332,3 +337,25 @@ def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
         with pytest.raises(HistoryConflict):
             append()
         assert commits == ([AT] if case == 'commit-conflict' else [])
+
+
+@pytest.mark.parametrize('phase', ['binding', 'credential-read'])
+def test_create_boundary_during_initial_authority(create_window, phase):
+    w = create_window
+    actor = replace(w.source.browser, started_at=AT)
+    source = replace(w.source, browser=actor)
+    if phase == 'binding':
+        w.clock.return_value = AT + 1
+    else:
+        read = actor.credentials._request
+        def first_read(*args, **kwargs):
+            if read.call_count == 1:
+                w.clock.return_value = AT + 1
+                raise HistoryConflict('credential domain changed')
+            return read.return_value
+        read.side_effect = first_read
+    result = source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
+    assert result is True
+    w.refresh.assert_called_once_with()
+    w.initialize.assert_called_once()
+    assert w.initialize.call_args.args[1]['evaluatedAt'] == AT + 1

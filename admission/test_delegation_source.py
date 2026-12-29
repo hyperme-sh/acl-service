@@ -1,5 +1,6 @@
 """Signed delegation storage contract. Run only in CI."""
 import hashlib
+import os
 import json
 import subprocess
 import tempfile
@@ -111,6 +112,31 @@ class DelegationContracts(unittest.TestCase):
         self.assertNotEqual(delegates['fence'], statements['fence'])
         with self.assertRaises(HistoryConflict):
             journal.append('forum', self.now, statements['fence'], self.rows['delegations'][:1])
+
+    def test_squad_snapshot_and_floor_use_one_prepared_verifier(self):
+        from history_admission import _UnusedVerifiers
+        fixture = json.loads(subprocess.check_output(['node', 'owner-statement-fixture.mjs']))
+        principal = self.f['genesis']
+        accounts = {principal: self.store.read(principal)}
+        self.store.tenant = self.tenant
+        self.store.provisioned_statements = True
+        journal = DelegationSource(self.store, self.tenant, audience=self.rows['audience'], clock=lambda: self.now)
+        doc = dict(forum=fixture['forum'], rotationMode='owner-chain', policy=self.trust, rows=fixture['rows'])
+        resolution = dict(key=fixture['rows'][0]['record']['nextKey'], floors={principal: fixture['floor']})
+        for source, publication in ((self.source, None), (journal, {})):
+            with self.assertRaisesRegex(ValueError, "protected browser forum"):
+                source._verify(accounts, doc, self.now, [], True, publication, browser_resolution=resolution)
+        pool = _UnusedVerifiers()
+        self.addCleanup(pool.close)
+        with patch.dict(os.environ, S3RCH_TEST_SQUAD_CREATION='true'), patch(
+                'history_admission._browser_verifiers', wraps=pool) as prepared:
+            result = journal._verify(accounts, doc, self.now, [], True, browser_resolution=resolution)
+            self.assertEqual(result['resolution'], dict(principal=principal, next=fixture['floor']))
+            self.assertEqual(result['snapshot']['rows'], [])
+            prepared.run.assert_called_once()
+            with self.assertRaises(AdmissionRejected):
+                journal._verify(accounts, doc, self.now, self.rows['delegations'][:1], True,
+                                browser_resolution=resolution)
 
     def test_provision_requires_explicit_grant_and_existing_identity(self):
         with self.assertRaises(AdmissionRejected):
