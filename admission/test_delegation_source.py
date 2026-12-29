@@ -123,6 +123,9 @@ class DelegationContracts(unittest.TestCase):
         journal = DelegationSource(self.store, self.tenant, audience=self.rows['audience'], clock=lambda: self.now)
         doc = dict(forum=fixture['forum'], rotationMode='owner-chain', policy=self.trust, rows=fixture['rows'])
         resolution = dict(key=fixture['rows'][0]['record']['nextKey'], floors={principal: fixture['floor']})
+        for source, publication in ((self.source, None), (journal, {})):
+            with self.assertRaisesRegex(ValueError, "protected browser forum"):
+                source._verify(accounts, doc, self.now, [], True, publication, browser_resolution=resolution)
         pool = _UnusedVerifiers()
         self.addCleanup(pool.close)
         with patch.dict(os.environ, S3RCH_TEST_SQUAD_CREATION='true'), patch(
