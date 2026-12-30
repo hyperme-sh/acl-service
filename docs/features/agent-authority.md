@@ -14,8 +14,8 @@ owner-chain journal, its parent forum ID and canonical HTTPS site origin.
 
 Read and confirm through [Plane](https://github.com/hyperme-sh/plane/pull/63)
 using the [journal settings](browser-access.md). Verify the current forum
-owner, audience, signed delegation, cancellations and owner floors in the
-evaluation second. A standalone agent key requires no new enrollment.
+owner, audience, signed delegation, cancellations and owner floors at
+`evaluatedAt`. A standalone agent key requires no new enrollment.
 Each lookup returns version 1, tenant, source, scope, audience, evaluatedAt,
 forum, delegationId, principal, agent, scopes and expiresAt. Auth must
 still verify possession and consume the single-use challenge in Storage.
@@ -37,11 +37,4 @@ grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.
 
 Plane-only snapshots return currentKey from the verified owner chain alongside the original principal and signed record. Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY or S3RCH_PLANE_ACL_SUBJECT is a service configuration error. Logs name the variable only.
 
-Auth reads and Plane snapshots use the [forum decision window](browser-graphs.md).
-Signed grant expiry caps the deadline. Plane checks it before committing
-floor updates. ACL confirms the saved revision, checkpoint, authority digest
-and floors even if the response arrives after the deadline. Auth checks
-grant expiry at use. For read-only Squad snapshots ACL checks the deadline
-again after confirmation. The deadline stays private.
-
-See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for agent floor updates and read-only Squad confirmations.

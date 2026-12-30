@@ -68,14 +68,8 @@ retained rows. Snapshots resolve the stored rows. Both checks use the
 requested evaluation time. The fence includes that timestamp so changing
 the time requires a fresh snapshot. No authority is cached between requests.
 
-For create, rotate, snapshots and appends the handler timeout is three
-seconds. Each request evaluates once. ACL and [Plane](https://github.com/hyperme-sh/plane/pull/197)
-require `evaluatedAt <= now < evaluatedAt + 10`. The exclusive deadline
-also respects token expiry, trust and journal policy limits, grant boundaries
-and active delegation expiry. ACL checks before writes and before returning
-reads. Plane checks inside the transaction. A changed decision requires a
-fresh snapshot. After a successful write ACL validates the returned state
-without repeating the operation or rejecting it for response latency.
+ACL gives create, rotate, snapshot and append handlers three seconds each.
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for evaluation and commit rules.
 
 With TEST Squad creation enabled, the ACL process keeps at most two
 unused Node verifiers ready for credential claims and browser graph checks.
@@ -83,5 +77,3 @@ They load code before receiving any request. Each child reads one complete
 input from its private pipe and exits. No child, key material or verification
 result is reused. A cold start or an empty reserve uses a fresh child.
 The same clock, signature, floor, timeout and reauthorization checks apply.
-
-See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.
