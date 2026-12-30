@@ -255,3 +255,40 @@ def test_creation_refuses_expired_decision_or_conflict(create_window, limit):
     with pytest.raises(HistoryConflict):
         replace(w.source, browser=actor).owner_change('create', w.body, w.cancel)
     assert w.initialize.call_count == int(limit == 'conflict')
+
+
+@pytest.mark.parametrize('action', ['statement', 'delegation', 'rotate'])
+@pytest.mark.parametrize('age', [1, 2])
+def test_original_snapshot_fence_across_clock_ticks(journal, monkeypatch, action, age):
+    from acl_service import browser
+
+    clock = Mock(return_value=AT)
+    monkeypatch.setattr(browser, 'time', SimpleNamespace(time=clock))
+    policy = dict(until=AT + 60, trust=journal.browser.trust)
+    actor = browser.Browser(journal.browser.tenant, journal.browser.source, 'member', OWNER,
+                            OWNER, frozenset(), journal.digest, policy, lambda _: policy, AT + 60)
+    binding = graph.binding(actor, SCOPE)
+    source = binding.delegation_source if action == 'delegation' else binding.source
+    monkeypatch.setattr(graph.BrowserGraph, '_owner_records', graph.BrowserGraph._verify)
+    clock.return_value = AT + 0.95
+    held = source.read(SCOPE, AT, Mock())
+    assert held['snapshot']['completeThrough'] == AT
+    clock.return_value = AT + age
+
+    def write():
+        if action == 'rotate':
+            row = dict(kind='owner-rotate', record=dict(principal=OWNER, seq=2, prevId=FLOOR['headId']))
+            body = dict(evaluatedAt=AT, fence=held['fence'], rows=[row])
+            return source.owner_change('rotate', body, Mock())
+        row = (dict(kind='delegation', record=dict(principal=OWNER)) if action == 'delegation'
+               else dict(kind='object', record=dict(owner=OWNER)))
+        return source.append(SCOPE, AT, held['fence'], [row], Mock())
+
+    if age == 1:
+        accepted = write()
+        assert accepted is True
+        assert journal.calls[-1][1]['deadline'] == AT + 2
+    else:
+        with pytest.raises(HistoryConflict):
+            write()
+        assert journal.calls[-1][0] == 'statements/read'
