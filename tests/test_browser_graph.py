@@ -285,7 +285,8 @@ def test_original_snapshot_fence_across_clock_ticks(journal, monkeypatch, action
         return source.append(SCOPE, AT, held['fence'], [row], Mock())
 
     if age == 1:
-        assert write()
+        accepted = write()
+        assert accepted is True
         assert journal.calls[-1][1]['deadline'] == AT + 2
     else:
         with pytest.raises(HistoryConflict):
