@@ -134,6 +134,10 @@ class DelegationContracts(unittest.TestCase):
             self.assertEqual(result['resolution'], dict(principal=principal, next=fixture['floor']))
             self.assertEqual(result['snapshot']['rows'], [])
             prepared.run.assert_called_once()
+            accepted = journal._verify(accounts, doc, self.now, [fixture['delegation']], True,
+                                       browser_resolution=resolution)
+            self.assertEqual(accepted['snapshot']['rows'], [fixture['delegation']])
+            self.assertEqual(accepted['decisionUntil'], self.now + 5)
             with self.assertRaises(AdmissionRejected):
                 journal._verify(accounts, doc, self.now, self.rows['delegations'][:1], True,
                                 browser_resolution=resolution)

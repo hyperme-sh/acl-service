@@ -11,7 +11,9 @@ ACL uses the configured HTTPS Plane origin and `PLANE_ACL_CREDENTIAL_TOKEN`
 for the [Plane operations](https://github.com/hyperme-sh/plane/issues/56).
 The native verifier resolves all eligible links and validates current heads.
 A unique current match and a successful conditional floor update in the
-same evaluation second are required. There is no retry or local database fallback.
+same evaluation second are required for issuer access. Browser forum
+resolution instead caps both Plane calls at the earliest of ten seconds
+after evaluation, bearer expiry and trust policy expiry. There is no retry or local database fallback.
 
 The existing read endpoint returns only version 1, tenant, source, evaluatedAt,
 the exact credential selector, principal and currentKey to that subject.

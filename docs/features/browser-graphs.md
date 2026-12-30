@@ -65,19 +65,17 @@ For issuer-scoped Squad creation and read-only statement snapshots, one
 verifier process checks the signed graph and independently resolves the
 owner against the protected rotation floor. Creation resolves only the
 retained rows. Snapshots resolve the stored rows. Both checks use the
-same evaluation second. No authority is cached between requests, and a
-clock change still requires a fresh evaluation.
+requested evaluation time. The fence includes that timestamp so changing
+the time requires a fresh snapshot. No authority is cached between requests.
 
-If a verified issuer-scoped Squad create conflicts while crossing into
-the next UTC second, ACL can evaluate that same creation once more.
-It resolves the credential again, requires unchanged browser authority,
-and verifies the original signed rows and floor under the new clock.
-Plane accepts an existing initialization only at revision zero with
-identical content and floors. This covers a commit followed by an expired
-confirmation without minting a second Squad. Stale input, same-second
-conflicts, transport failures and a second rollover still fail. The
-three-second handler deadline bounds both attempts. Rotation, append
-and roster snapshot keep their original evaluation contracts.
+For create, rotate, snapshots and appends the handler timeout is three
+seconds. Each request evaluates once. ACL and [Plane](https://github.com/hyperme-sh/plane/pull/197)
+require `evaluatedAt <= now < evaluatedAt + 10`. The exclusive deadline
+also respects token expiry, trust and journal policy limits, grant boundaries
+and active delegation expiry. ACL checks before writes and before returning
+reads. Plane checks inside the transaction. A changed decision requires a
+fresh snapshot. After a successful write ACL validates the returned state
+without repeating the operation or rejecting it for response latency.
 
 With TEST Squad creation enabled, the ACL process keeps at most two
 unused Node verifiers ready for credential claims and browser graph checks.

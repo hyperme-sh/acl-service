@@ -45,11 +45,11 @@ def test_staged_squad_uses_issuer_and_browser_routes(monkeypatch):
     source = Mock(spec=browser.IssuerCredentials)
     source.production_ready = True
     source.store = Mock()
-    source.policy_at = Mock(return_value={"trust": {}})
+    source.policy_at = Mock(return_value={"trust": {}, "until": 4102444800})
     credential = dict(kind="oidc", iss=issuer, tenant=tenant, sub="member")
     projection = dict(principal=owner, currentKey=owner, credential=credential, tenant=tenant, source="domain")
     source.read.return_value = projection
-    source.read_bound.return_value = projection, "f" * 64, {"trust": {}}
+    source.read_bound.return_value = projection, "f" * 64, {"trust": {}, "until": 4102444800}
     loader = Mock(return_value={(UUID(tenant), staged.ISSUER_SUBJECT): SimpleNamespace(source=source)})
     monkeypatch.setattr(credential_bindings, "load_credential_bindings", loader)
     now = int(time.time())
@@ -58,10 +58,10 @@ def test_staged_squad_uses_issuer_and_browser_routes(monkeypatch):
                   principal=owner, currentKey=owner, exp=now + 120)
     monkeypatch.setattr(deps, "validate_access_token", AsyncMock(return_value=claims))
 
-    def create_owner(graph, operation, body, cancel, *, refresh):
+    def create_owner(graph, operation, body, cancel):
         assert operation == "create"
         cancel()
-        assert refresh() == graph.browser
+        assert graph.browser.principal == owner
         return True
 
     monkeypatch.setattr(browser_graph.BrowserGraph, "owner_change", create_owner)

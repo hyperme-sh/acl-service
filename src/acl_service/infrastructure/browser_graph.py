@@ -1,10 +1,9 @@
 """Browser-authorized statements and delegations in one protected Plane forum."""
 import base64
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import hashlib
 import hmac
 import json
-import logging
 import os
 import re
 from subprocess import TimeoutExpired
@@ -22,15 +21,6 @@ from acl_service.infrastructure.statement_bindings import _path, _private_file, 
 
 CONFIG = 'S3RCH_ACL_FORUM_BINDINGS_FILE'
 MAX_BYTES = 4 * 1024 * 1024
-
-
-class _AppendRollover(HistoryConflict):
-    """Only raised before a TEST delegation write reaches Plane."""
-
-
-class _CreateRollover(HistoryConflict):
-    """A verified create reached the next UTC second during initialization."""
-
 
 def _require(condition):
     if not condition:
@@ -144,11 +134,12 @@ class BrowserGraph:
     def tenant(self):
         return str(self.browser.tenant)
 
-    def _guard(self, at, cancel):
+    def _guard(self, at, cancel, *limits):
         cancel()
-        self.browser.guard(at)
+        deadline = self.browser.forum_deadline(at, *limits)
         if _settings(self.browser, self.scope) != (self.forum, self.audience):
             raise HistoryConflict('forum binding changed')
+        return deadline
 
     def _fence(self, row, at, raw, nonce):
         message = _encoded([self.tenant, self.scope, at, row['revision'],
@@ -229,12 +220,7 @@ class BrowserGraph:
         if self._reader():
             lookup = enrollment_lookup(dict(kind='oidc', iss=os.environ['S3RCH_ACL_ENROLLMENT_ISSUER'],
                                             tenant=self.tenant, sub=self.browser.subject), self.tenant)
-        try:
-            result = self.browser.credentials._request('read', context, **lookup)
-        except HistoryConflict as exc:
-            if lookup and int(self.clock()) == at + 1:
-                raise _CreateRollover('credential read') from exc
-            raise
+        result = self.browser.credentials._request('read', context, deadline=self._guard(at, cancel), **lookup)
         digest = self.browser.authority_digest
         if result['authorityDigest'] != digest:
             raise HistoryConflict('credential changed')
@@ -248,29 +234,19 @@ class BrowserGraph:
             verified = self._owner_records(accounts, doc, at, rows)
             floors = self._advance(accounts, doc | {'rows': rows}, at, {})
         _require(verified['retainedRows'] == rows and verified['heads'] == {})
-        stage = 'before-initialize'
-        try:
-            self._guard(at, cancel)
-            stage = 'initialize'
-            saved = plane_journal.request('statements/initialize', context, authorityDigest=digest,
-                                          scope=self.scope, rotation=record, ownership=ownership['record'],
-                                          policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner], **self._reader())
-            stage = 'confirmation'
-            _require(saved['authorityDigest'] == digest and saved['revision'] == 0 and saved['floors'] == floors
-                     and saved['forum'] == self.forum and re.fullmatch('[0-9a-f]{64}', saved['checkpoint']))
-            self._guard(at, cancel)
-        except HistoryConflict as exc:
-            if self._reader() and int(self.clock()) == at + 1:
-                logging.getLogger(__name__).warning('Squad create conflict across UTC boundary at %s', stage)
-                raise _CreateRollover(stage) from exc
-            raise
+        deadline = self._guard(at, cancel, verified['decisionUntil'])
+        saved = plane_journal.request('statements/initialize', context, deadline=deadline, authorityDigest=digest,
+                                      scope=self.scope, rotation=record, ownership=ownership['record'],
+                                      policy=doc['policy'], policyUntil=doc['policyUntil'], floor=floors[owner], **self._reader())
+        _require(saved['authorityDigest'] == digest and saved['revision'] == 0 and saved['floors'] == floors
+                 and saved['forum'] == self.forum and re.fullmatch('[0-9a-f]{64}', saved['checkpoint']))
         return True
 
     def _owner_records(self, accounts, doc, at, rows):
         from statement_source import StatementSource
         return StatementSource._verify_statement_graph(self, accounts, doc, at, rows, False)
 
-    def owner_change(self, operation, body, cancel, *, refresh=None):
+    def owner_change(self, operation, body, cancel):
         rows = body['rows']
         owner = self.browser.principal
         _require(self.forum is not None and self.row_field == 'rows' and type(rows) is list and 1 <= len(rows) <= 65
@@ -284,18 +260,7 @@ class BrowserGraph:
         else:
             _require(operation == 'rotate' and isinstance(fence, str) and re.fullmatch('[0-9a-f]{64}', fence))
         at = body['evaluatedAt']
-        try:
-            return self._operation(self.scope, at, cancel, rows, fence, operation)
-        except _CreateRollover:
-            if refresh is None or operation != 'create':
-                raise
-            # Plane accepts a repeated initialization only for identical revision-zero
-            # content and floors. Never mint a new forum or carry a decision forward.
-            cancel()
-            fresh = refresh()
-            if fresh != self.browser:
-                raise HistoryConflict('Squad authority changed') from None
-            return replace(self, browser=fresh)._operation(self.scope, at + 1, cancel, rows, fence, operation)
+        return self._operation(self.scope, at, cancel, rows, fence, operation)
 
     def _rotate(self, accounts, doc, at, rows, floors):
         floor = floors[self.browser.principal]
@@ -311,17 +276,9 @@ class BrowserGraph:
         _require(len(verified['retainedRows']) == len(doc['rows']) + len(rows))
         return verified
 
-    def _before_write(self, at, cancel, rollover):
-        if rollover and int(self.clock()) == at + 1:
-            raise _AppendRollover('Squad delegation crossed UTC boundary')
-        self._guard(at, cancel)
-
-    def _evaluate(self, scope, at, cancel, rows, expected, operation=None, fence_at=None, rollover=False):
+    def _evaluate(self, scope, at, cancel, rows, expected, operation=None):
         _require(scope == self.scope and type(at) is int)
-        if (operation == 'create' and self._reader() and getattr(self.browser, 'started_at', None) == at
-                and int(self.clock()) == at + 1):
-            raise _CreateRollover('credential binding')
-        self._before_write(at, cancel, rollover)
+        deadline = self._guard(at, cancel)
         context = dict(tenant=self.tenant, source=self.browser.source, evaluatedAt=at)
         if operation == 'create':
             return self._initialize(context, rows, cancel)
@@ -333,19 +290,14 @@ class BrowserGraph:
                      and all(r['record'].get('accessor') == target
                              and r['record'].get('object') == self.forum for r in rows))
             reader['grantTarget'] = target
-        try:
-            row = plane_journal.request('statements/read', context, scope=scope, **reader)
-        except HistoryConflict as exc:
-            if rollover and int(self.clock()) == at + 1:
-                raise _AppendRollover('journal read') from exc
-            raise
+        row = plane_journal.request('statements/read', context, deadline=deadline, scope=scope, **reader)
         if row.get('scope') != scope or (not reader and row.get('authorityDigest') != self.browser.authority_digest):
             raise HistoryConflict('forum authority changed')
         doc, raw, nonce = _decode(row, self.forum, at)
         if self.forum is None:
             _protected_forum(doc.get('forum'), self.scope)
         _require(doc.get('policy') == self.browser.trust)
-        fence = self._fence(row, at if fence_at is None else fence_at, raw, nonce)
+        fence = self._fence(row, at, raw, nonce)
         if rows and not hmac.compare_digest(fence, expected):
             raise HistoryConflict('forum snapshot changed')
         accounts, observed = _accounts(row['accounts'])
@@ -379,15 +331,17 @@ class BrowserGraph:
                 updated = _encoded(doc | {self.row_field: retained})
                 _require(len(updated) <= MAX_BYTES)
                 changes['document'] = base64.b64encode(updated).decode()
-        self._before_write(at, cancel, rollover)
-        saved = plane_journal.request('statements/commit', context, **changes, **reader)
+        limits = (doc['policyUntil'], verified['decisionUntil'])
+        deadline = self._guard(at, cancel, *limits)
+        saved = plane_journal.request('statements/commit', context, deadline=deadline, **changes, **reader)
         revision = row['revision'] + int('document' in changes)
         inner = hashlib.sha256(_encoded(revision) + nonce + updated).digest()
         _require(saved.get('checkpoint') == hashlib.sha256(_encoded([self.tenant, scope]) + inner).hexdigest())
         _require(saved.get('scope') == scope and saved.get('authorityDigest') == row['authorityDigest']
                  and type(saved.get('revision')) is int and saved['revision'] == revision
                  and saved.get('floors') == row['floors'] | floors)
-        self._guard(at, cancel)
+        if not rows:
+            self._guard(at, cancel, *limits)
         return True if rows else {'snapshot': snapshot, 'fence': fence}
 
     def _operation(self, *args, **kwargs):
@@ -401,21 +355,10 @@ class BrowserGraph:
     def read(self, scope, at, cancel, *, owner_chain=False):
         return self._operation(scope, at, cancel, [], None)
 
-    def append(self, scope, at, fence, rows, cancel, *, refresh=None):
+    def append(self, scope, at, fence, rows, cancel):
         _require(isinstance(fence, str) and re.fullmatch('[0-9a-f]{64}', fence)
                  and type(rows) is list and 1 <= len(rows) <= 65 and len(_encoded(rows)) <= 65536)
         field = 'principal' if self.row_field == 'delegationRows' else 'owner'
         _require(all(type(row) is dict and type(row.get('record')) is dict
                      and row['record'].get(field) == self.browser.principal for row in rows))
-        rollover = (refresh is not None and self.row_field == 'delegationRows'
-                    and os.getenv('S3RCH_TEST_SQUAD_CREATION') == 'true' and bool(self._reader()))
-        try:
-            return self._operation(scope, at, cancel, rows, fence, rollover=rollover)
-        except _AppendRollover:
-            cancel()
-            fresh = refresh()
-            if fresh != self.browser:
-                raise HistoryConflict('Squad authority changed') from None
-            # Recompute the original fence against the freshly read journal.
-            # All authorization and signature checks use the new second.
-            return replace(self, browser=fresh)._operation(scope, at + 1, cancel, rows, fence, fence_at=at)
+        return self._operation(scope, at, cancel, rows, fence)

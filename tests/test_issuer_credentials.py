@@ -32,15 +32,17 @@ def domain(monkeypatch):
         state.calls.append(req.url.path)
         result = dict(version=1, **state.echo, authorityDigest='a' * 64)
         if req.url.path.endswith('/read'):
-            assert json.loads(req.content) == SCOPE
+            assert json.loads(req.content) == state.expected
             return httpx.Response(200, json=dict(result, accounts=state.rows))
         assert req.url.path.endswith('/observe')
-        assert json.loads(req.content) == dict(SCOPE, authorityDigest='a' * 64, heads={OWNER: 1})
+        assert json.loads(req.content) == dict(state.expected, authorityDigest='a' * 64, heads={OWNER: 1})
         return httpx.Response(state.status, json=result)
 
     client = httpx.Client
     monkeypatch.setattr(httpx, 'Client', lambda **kw: client(transport=httpx.MockTransport(send), **kw))
     source = issuer.IssuerCredentials('tenant', 'source', lambda _: {'trust': {}})
+    state.expected = SCOPE
+    state.source = source
     state.read = lambda: source.read(CREDENTIAL, 123, lambda: None)
     with source.store:
         yield state
@@ -77,3 +79,15 @@ def test_invalid_domains_do_not_observe(domain, fault, monkeypatch):
     with pytest.raises((AdmissionRejected, HistoryConflict)):
         domain.read()
     assert len(domain.calls) == 1
+
+
+def test_forum_credentials_use_earliest_expiry(domain, monkeypatch):
+    domain.expected = dict(SCOPE, deadline=128)
+    domain.source.policy_at = lambda _: {'trust': {}, 'until': 130}
+    monkeypatch.setattr(issuer.time, 'time', lambda: 127)
+    domain.source.read_bound(CREDENTIAL, 123, lambda: None, expires=128)
+    assert len(domain.calls) == 2
+    monkeypatch.setattr(issuer.time, 'time', lambda: 128)
+    with pytest.raises(HistoryConflict):
+        domain.source.read_bound(CREDENTIAL, 123, lambda: None, expires=128)
+    assert len(domain.calls) == 2

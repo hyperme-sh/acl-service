@@ -102,19 +102,26 @@ class IssuerCredentials:
     def read(self, credential, at, cancel):
         return self.read_bound(credential, at, cancel)[0]
 
-    def read_bound(self, credential, at, cancel):
-        if type(at) is not int or at != int(time.time()):
+    def read_bound(self, credential, at, cancel, *, expires=None):
+        if type(at) is not int or (expires is None and at != int(time.time())):
             raise HistoryConflict('credential request expired')
         policy = self.policy_at(at)
 
+        if expires is not None:
+            lookup_deadline = min(at + 10, policy['until'], expires)
+
         def guard():
             cancel()
-            if int(time.time()) != at or self.policy_at(at) != policy:
+            now = int(time.time())
+            valid = now == at if expires is None else at <= now < lookup_deadline
+            if not valid or self.policy_at(now) != policy:
                 raise HistoryConflict('credential request expired')
 
         scope = dict(tenant=self.tenant, source=self.source, evaluatedAt=at)
         guard()
         lookup = enrollment_lookup(credential, self.tenant)
+        if expires is not None:
+            lookup['deadline'] = lookup_deadline
         result = self._request('read', scope, **lookup)
         guard()
         accounts, floors = _accounts(result.get('accounts'))

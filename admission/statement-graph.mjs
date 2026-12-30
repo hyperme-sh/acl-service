@@ -43,7 +43,8 @@ export function ownerRotations(accounts, graph) {
   return {byPrincipal, retained: [...retained.values()]};
 }
 
-export function statementGraph(accounts, contextFor, now, graph) {
+export function statementGraph(accounts, contextFor, now, graph, timedForum = false) {
+  let decisionUntil = now + 10;
   const ownerChain = graph.rotationMode === 'owner-chain';
   const resolution = graph.ownerResolution;
   if (resolution && (!ownerChain || graph.candidates.length || graph.statementOnly || !parsePrincipalId(resolution.key).ok))
@@ -102,7 +103,13 @@ export function statementGraph(accounts, contextFor, now, graph) {
   const latest = (kind, object, accessor, owner) => {
     const eligible = held.filter(row => row.kind === kind && row.record.object === object &&
       row.record.accessor === accessor && (owner === undefined || row.record.owner === owner));
-    return currentGrant(eligible, verifyStatement, now);
+    const active = currentGrant(eligible, verifyStatement, now);
+    const winner = eligible[0]?.record;
+    if (winner?.stated === 1) {
+      if (winner.from > now) decisionUntil = Math.min(decisionUntil, winner.from);
+      if (winner.until > now) decisionUntil = Math.min(decisionUntil, winner.until);
+    }
+    return active;
   };
   const forumOwner = take(objectPrincipal(graph.forum));
   if (!accounts.has(forumOwner)) throw Error('unknown-forum-owner');
@@ -172,5 +179,7 @@ export function statementGraph(accounts, contextFor, now, graph) {
       before ? {...ownerContext, ...before} : ownerContext);
     return next.ok ? {principal, next: next.value} : {conflict: true};
   }
-  return ownerChain ? {snapshot, heads, retainedRows} : {snapshot, heads};
+  const result = ownerChain ? {snapshot, heads, retainedRows} : {snapshot, heads};
+  if (timedForum) result.decisionUntil = decisionUntil;
+  return result;
 }

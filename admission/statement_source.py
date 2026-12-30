@@ -151,7 +151,7 @@ class StatementSource:
         account = accounts[principal]
         verifier = HistoryAdmission(self.store, grant_for=lambda _: None,
                                     trust_at=lambda _: doc["policy"], clock=self.clock)
-        return json.loads(verifier._run_verifier(principal, at, genesis=_record(account.genesis),
+        return json.loads(verifier._run_verifier(principal, at, timedForum=self.store is None, genesis=_record(account.genesis),
             entries=[_record(row) for row in account.entries], peers=_peer_inputs(principal, accounts),
             graph={"forum": doc["forum"], "rows": doc["rows"], "candidates": candidates,
                    "rotationMode": doc.get("rotationMode", "witnessed"),

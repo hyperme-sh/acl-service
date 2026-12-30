@@ -54,7 +54,7 @@ class DelegationSource(StatementSource):
             principal, at, genesis=_record(account.genesis),
             entries=[_record(row) for row in account.entries],
             peers=_peer_inputs(principal, accounts),
-            agentGraph=graph))
+            timedForum=self.store is None or browser_resolution is not None, agentGraph=graph))
 
     def authorize_publication(self, scope, publication, cancel):
         """Check the signed publication under the source lock shared by revocations."""

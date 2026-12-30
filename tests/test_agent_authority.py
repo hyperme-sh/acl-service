@@ -24,7 +24,7 @@ GRANT = dict(agent="agent", principal="owner", expiresAt=180, scopes=["forum:rea
 def domain(monkeypatch):
     tenant = uuid4()
     issuer = Mock(spec=authority.IssuerCredentials, tenant=str(tenant), source=str(uuid4()))
-    issuer.policy_at = Mock(return_value={"trust": {"policy": {}}})
+    issuer.policy_at = Mock(return_value={"trust": {"policy": {}}, "until": 170})
     bindings = {(tenant, "issuer"): SimpleNamespace(source=issuer)}
     for name, value in dict(S3RCH_AGENT_ACL_SUBJECT="service", S3RCH_AGENT_AUDIENCE=AUDIENCE,
                             S3RCH_AGENT_FORUM_SCOPE="agents", S3RCH_AGENT_PARENT_FORUM=FORUM,
@@ -41,15 +41,17 @@ def test_lookup_confirms_only_current_authority(monkeypatch, domain):
     saved = row | {"floors": advanced}
     call = Mock(side_effect=[row, saved])
     monkeypatch.setattr(authority.plane_journal, "request", call)
-    monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}}, None, None))
+    monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}, "policyUntil": 132}, None, None))
     monkeypatch.setattr(authority, "_accounts", lambda _: ({"owner": {}}, {"owner": 0}))
     verify = Mock(return_value=dict(grant=GRANT, floors=advanced))
     monkeypatch.setattr(authority, "_verify", verify)
+    monkeypatch.setattr(authority.time, "time", Mock(side_effect=[123, 124, 125, 126, 127]))
     result = authority.resolve(domain.config, SELECTOR, Mock())
+    monkeypatch.setattr(authority.time, "time", lambda: 123)
     assert result == dict(GRANT, **SELECTOR, tenant=str(domain.tenant), source=domain.config.issuer.source,
                           scope="agents", version=1, audience=AUDIENCE, evaluatedAt=123)
     assert call.call_args.args[0] == "statements/commit"
-    assert call.call_args.kwargs == dict(scope="agents", expectedRevision=1, expectedCheckpoint="f"*64,
+    assert call.call_args.kwargs == dict(deadline=132, scope="agents", expectedRevision=1, expectedCheckpoint="f"*64,
                                          expectedFloors={}, floors=advanced, authorityDigest="d"*64)
     call.side_effect = [row, saved | {"revision": 2}]
     with pytest.raises(HistoryConflict):
@@ -116,7 +118,7 @@ def test_squad_selects_only_verified_grant_without_writes(monkeypatch, domain):
     row = dict(accounts=[], floors={}, revision=1)
     call = Mock(return_value=row)
     monkeypatch.setattr(authority.plane_journal, "request", call)
-    monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}}, None, None))
+    monkeypatch.setattr(authority, "_decode", lambda *_: ({"policy": {"policy": {}}, "policyUntil": 132}, None, None))
     monkeypatch.setattr(authority, "_accounts", lambda _: ({owner: {}}, {owner: 0}))
     record = dict(GRANT, sig="signed")
     verify = Mock(return_value=dict(grant=GRANT, floors={}, currentKey="successor", record=record))

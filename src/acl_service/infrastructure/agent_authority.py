@@ -73,18 +73,21 @@ def resolve(config, selector, cancel):
     at = int(time.time())
     issuer = config.issuer
     policy = issuer.policy_at(at)
+    deadline = min(at + 10, policy["until"])
     context = dict(tenant=issuer.tenant, source=issuer.source, evaluatedAt=at)
 
     def guard():
         cancel()
-        if issuer.policy_at(at) != policy or int(time.time()) != at:
+        now = int(time.time())
+        if not at <= now < deadline or issuer.policy_at(now) != policy:
             raise HistoryConflict("Agent authority changed")
 
     guard()
     operation = "statements/delegation-read" if config.squad else "statements/read"
-    row = plane_journal.request(operation, context, scope=config.scope)
+    row = plane_journal.request(operation, context, deadline=deadline, scope=config.scope)
     doc, _, _ = _decode(row, config.parent, at)
     _require(doc["policy"] == policy["trust"])
+    deadline = min(deadline, doc["policyUntil"])
     accounts, observed = _accounts(row["accounts"])
     _require(not any(observed.values()))
     guard()
@@ -93,15 +96,16 @@ def resolve(config, selector, cancel):
     projection = _verify(accounts, doc, at, config.audience, selector, row["floors"])
     grant, advanced = projection["grant"], projection["floors"]
     _require(set(grant) == {"principal", "agent", "scopes", "expiresAt"} and grant["expiresAt"] > at)
+    deadline = min(deadline, grant["expiresAt"])
     guard()
     if config.squad:
-        confirmed = plane_journal.request(operation, context, scope=config.scope)
+        confirmed = plane_journal.request(operation, context, deadline=deadline, scope=config.scope)
         if confirmed != row or row["floors"] | advanced != row["floors"]:
             raise HistoryConflict("Squad journal changed")
         guard()
         return dict(snapshot=dict(currentKey=projection["currentKey"], completeThrough=at, audience=config.audience,
                                   rows=[dict(kind="delegation", record=projection["record"])]))
-    saved = plane_journal.request("statements/commit", context, scope=config.scope,
+    saved = plane_journal.request("statements/commit", context, deadline=deadline, scope=config.scope,
         expectedRevision=row["revision"], expectedCheckpoint=row["checkpoint"],
         expectedFloors=row["floors"], floors=advanced, authorityDigest=row["authorityDigest"])
     if (any(saved.get(k) != row[k] for k in ("revision", "checkpoint", "authorityDigest"))
