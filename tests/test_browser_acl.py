@@ -159,26 +159,8 @@ async def test_over_quota_browser_never_uses_issuer_or_plane(web):
     web.source.read_bound.assert_not_called()
 
 
-@pytest.mark.parametrize('case', ['boundary', 'changed', 'same-second', 'twice'])
-def test_squad_credential_boundary_rechecks_bearer(web, monkeypatch, case):
-    clock = Mock(return_value=100)
-    monkeypatch.setattr(browser.time, 'time', clock)
-    read = web.source.read_bound
-    def evaluate(credential, at, cancel):
-        if read.call_count == 1 or case == 'twice':
-            if case != 'same-second':
-                clock.return_value += 1
-            raise HistoryConflict('credential request expired')
-        projection, digest, policy = read.return_value
-        if case == 'changed':
-            projection = dict(projection, currentKey=OWNER)
-        return projection, digest, policy
-    read.side_effect = evaluate
-    args = web.source, web.claims, TENANT, frozenset()
-    if case == 'boundary':
-        actor = browser._bind_squad(*args)
-        assert actor.started_at == 100 and actor.current_key == KEY
-    else:
-        with pytest.raises(AdmissionRejected if case == 'changed' else HistoryConflict):
-            browser._bind_squad(*args)
-    assert read.call_count == (1 if case == 'same-second' else 2)
+def test_forum_credential_conflict_is_not_replayed(web):
+    web.source.read_bound.side_effect = HistoryConflict('changed')
+    with pytest.raises(HistoryConflict):
+        browser._resolve(web.source, web.claims, TENANT, frozenset(), True)
+    web.source.read_bound.assert_called_once()

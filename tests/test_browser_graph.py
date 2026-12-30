@@ -30,7 +30,7 @@ def _encode(raw):
 @pytest.fixture
 def journal(monkeypatch, tmp_path):
     browser = SimpleNamespace(tenant=uuid4(), source=str(uuid4()), principal=OWNER, current_key=OWNER,
-                              guard=Mock(), authority_digest='a' * 64, trust={'policy': {}})
+                              forum_deadline=lambda at, *limits: min(at + 10, *limits) if limits else at + 10, authority_digest='a' * 64, trust={'policy': {}})
     scope = dict(tenant=str(browser.tenant), source=browser.source, scope=SCOPE)
     spec = dict(scope, principal=OWNER, forum='forum_a', audience='https://s3r.ch')
     path = tmp_path / 'binding.json'
@@ -48,7 +48,7 @@ def journal(monkeypatch, tmp_path):
         snapshot = dict(completeThrough=at, rows=rows)
         if self.row_field == 'delegationRows':
             snapshot['rows'] = held['delegationRows'] + rows
-        return dict(snapshot=snapshot, heads={}, retainedRows=held['rows'] + rows)
+        return dict(snapshot=snapshot, decisionUntil=at+10, heads={}, retainedRows=held['rows'] + rows)
 
     monkeypatch.setattr(graph.BrowserGraph, '_verify', verify)
 
@@ -96,6 +96,7 @@ def test_preserve_rotations_and_revocations_across_verified_appends(journal):
     assert accepted
     operation, change = journal.calls[-1]
     assert operation == 'statements/commit'
+    assert change['deadline'] == AT + 2
     assert change['floors'] == {OWNER: FLOOR} and change['expectedFloors'] == {}
     saved = json.loads(base64.b64decode(change['document']))
     assert saved['rows'] == [ROTATION, statement] and saved['delegationRows'] == [REVOKED]
@@ -207,7 +208,7 @@ def create_window(monkeypatch, journal):
     clock = Mock(return_value=AT + 0.4)
     monkeypatch.setattr(browser, 'time', SimpleNamespace(time=clock))
     monkeypatch.setattr(graph.BrowserGraph, 'clock', staticmethod(clock))
-    verified = (dict(retainedRows=rows, heads={}), {OWNER: FLOOR})
+    verified = (dict(retainedRows=rows, decisionUntil=AT+10, heads={}), {OWNER: FLOOR})
     verify = Mock(return_value=verified)
     monkeypatch.setattr(graph.BrowserGraph, '_verified_squad', verify)
     saved = dict(authorityDigest=journal.digest, revision=0, floors={OWNER: FLOOR},
@@ -215,147 +216,42 @@ def create_window(monkeypatch, journal):
     initialize = Mock(return_value=saved)
     monkeypatch.setattr(graph.plane_journal, 'request', initialize)
     return SimpleNamespace(source=source, clock=clock, verify=verify, initialize=initialize, saved=saved,
-                           refresh=Mock(return_value=actor), cancel=Mock(),
-                           body=dict(evaluatedAt=AT, forum=source.forum, rows=rows))
+                           cancel=Mock(), body=dict(evaluatedAt=AT, forum=source.forum, rows=rows))
 
 
-@pytest.mark.parametrize('stage', ['before-initialize', 'initialize', 'confirmation'])
-def test_squad_boundary_rechecks_identical_signed_create(create_window, stage):
+@pytest.mark.parametrize('age', [-1, 1, 9, 10])
+def test_creation_window_and_committed_confirmation(create_window, age):
     w = create_window
-
-    def verify(*args):
-        if stage == 'before-initialize':
-            w.clock.return_value = AT + 1.01
-        return w.verify.return_value
-
-    def initialize(*args, **kwargs):
-        w.clock.return_value = AT + 1.03
-        if stage == 'initialize' and w.initialize.call_count == 1:
-            raise HistoryConflict('ACL journal changed')
+    w.clock.return_value = AT + age
+    def confirm(*args, **kwargs):
+        assert kwargs['deadline'] == AT + 10
+        w.clock.return_value = AT + 11
         return w.saved
-
-    w.verify.side_effect = verify
-    w.initialize.side_effect = initialize
-    assert w.source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
-    w.refresh.assert_called_once_with()
-    assert [call.args[2] for call in w.verify.call_args_list] == [AT, AT + 1]
-    assert [call.args[1]['evaluatedAt'] for call in w.initialize.call_args_list] == (
-        [AT + 1] if stage == 'before-initialize' else [AT, AT + 1])
-    assert w.initialize.call_args_list[0].kwargs == w.initialize.call_args_list[-1].kwargs
-    assert w.body['evaluatedAt'] == AT
-
-
-def test_squad_boundary_without_refresh_reproduces_conflict_after_success(create_window):
-    w = create_window
-
-    def initialize(*args, **kwargs):
-        w.clock.return_value = AT + 1.03
-        return w.saved
-
-    w.initialize.side_effect = initialize
-    with pytest.raises(HistoryConflict, match='confirmation') as error:
-        w.source.owner_change('create', w.body, w.cancel)
-    assert str(error.value.__cause__) == 'Browser authority expired'
-    w.initialize.assert_called_once()
-
-
-@pytest.mark.parametrize('case', ['stale', 'same-second', 'changed', 'cancel', 'twice', 'timeout'])
-def test_squad_conflict_stays_closed(create_window, case):
-    w = create_window
-
-    def refuse(*args, **kwargs):
-        if case == 'timeout':
-            raise RuntimeError('transport unavailable')
-        if case != 'same-second':
-            w.clock.return_value = AT + w.initialize.call_count + 0.03
-        if case == 'cancel':
-            w.cancel.side_effect = HistoryConflict('request expired')
-        raise HistoryConflict('ACL journal changed')
-
-    if case == 'stale':
-        w.clock.return_value = AT + 1
-    if case == 'changed':
-        w.refresh.return_value = replace(w.source.browser, authority_digest='b'*64)
-    w.initialize.side_effect = refuse
-    with pytest.raises(RuntimeError if case == 'timeout' else HistoryConflict):
-        w.source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
-    assert w.refresh.call_count == int(case in ('changed', 'twice'))
-    assert w.initialize.call_count == (0 if case == 'stale' else 2 if case == 'twice' else 1)
-
-
-@pytest.mark.parametrize('case', ['journal-read', 'before-read', 'before-commit', 'changed', 'stale', 'commit-conflict', 'late'])
-def test_squad_delegation_second_boundary(create_window, monkeypatch, case):
-    w = create_window
-    source = replace(w.source, row_field='delegationRows')
-    doc = dict(forum=source.forum, rotationMode='owner-chain', policy=source.browser.trust,
-               policyUntil=AT+60, rows=w.body['rows'])
-    raw = graph._encoded(doc)
-    digest = source.browser.authority_digest
-    grant = dict(kind='delegation', record=dict(principal=OWNER))
-    def response(revision, data):
-        inner = hashlib.sha256(graph._encoded(revision) + NONCE + data).digest()
-        checkpoint = hashlib.sha256(graph._encoded([source.tenant, source.scope]) + inner).hexdigest()
-        return dict(tenant=source.tenant, scope=source.scope, accounts=[], floors={OWNER: FLOOR},
-                    revision=revision, nonce=_encode(NONCE), checkpoint=checkpoint,
-                    document=_encode(data), authorityDigest=digest)
-    row = response(1, raw)
-    fence = source._fence(row, AT, raw, NONCE)
-    commits, verified = [], []
-    def request(operation, context, **values):
-        if operation == 'statements/read':
-            if case == 'journal-read' and context['evaluatedAt'] == AT:
-                w.clock.return_value = AT + 1
-                raise HistoryConflict('journal read expired')
-            return response(2, raw) if case == 'stale' else row
-        commits.append(context['evaluatedAt'])
-        if case == 'commit-conflict':
-            w.clock.return_value = AT + 1
-            raise HistoryConflict('commit refused')
-        return response(2, base64.b64decode(values['document']))
-    def verify(self, accounts, held, at, rows):
-        verified.append(at)
-        if case == 'before-commit':
-            w.clock.return_value = AT + 1
-        return dict(snapshot=dict(completeThrough=at, rows=rows), heads={})
-    monkeypatch.setattr(graph.plane_journal, 'request', request)
-    monkeypatch.setattr(graph.BrowserGraph, '_verified_delegations',
-                        lambda self, accounts, held, at, rows, floors:
-                        (verify(self, accounts, held, at, rows), floors))
-    if case not in ('journal-read', 'before-commit', 'commit-conflict'):
-        w.clock.return_value = AT + (2 if case == 'late' else 1)
-    if case == 'changed':
-        w.refresh.return_value = replace(source.browser, authority_digest='b'*64)
-    def append():
-        return source.append(source.scope, AT, fence, [grant], w.cancel, refresh=w.refresh)
-    if case in ('journal-read', 'before-read', 'before-commit'):
-        result = append()
-        assert result is True
-        assert commits == [AT + 1]
-        assert verified == ([AT, AT + 1] if case == 'before-commit' else [AT + 1])
-        w.refresh.assert_called_once_with()
+    w.initialize.side_effect = confirm
+    if age in (1, 9):
+        assert w.source.owner_change('create', w.body, w.cancel)
+        w.initialize.assert_called_once()
     else:
         with pytest.raises(HistoryConflict):
-            append()
-        assert commits == ([AT] if case == 'commit-conflict' else [])
+            w.source.owner_change('create', w.body, w.cancel)
+        w.initialize.assert_not_called()
 
 
-@pytest.mark.parametrize('phase', ['binding', 'credential-read'])
-def test_create_boundary_during_initial_authority(create_window, phase):
+@pytest.mark.parametrize('limit', ['token', 'trust', 'graph', 'conflict'])
+def test_creation_refuses_expired_decision_or_conflict(create_window, limit):
     w = create_window
-    actor = replace(w.source.browser, started_at=AT)
-    source = replace(w.source, browser=actor)
-    if phase == 'binding':
+    actor = w.source.browser
+    if limit == 'token':
+        actor = replace(actor, expires=AT + 1)
+    if limit == 'trust':
+        actor.policy['until'] = AT + 1
+    if limit == 'graph':
+        w.verify.return_value[0]['decisionUntil'] = AT + 1
+    def verify(*args):
         w.clock.return_value = AT + 1
-    else:
-        read = actor.credentials._request
-        def first_read(*args, **kwargs):
-            if read.call_count == 1:
-                w.clock.return_value = AT + 1
-                raise HistoryConflict('credential domain changed')
-            return read.return_value
-        read.side_effect = first_read
-    result = source.owner_change('create', w.body, w.cancel, refresh=w.refresh)
-    assert result is True
-    w.refresh.assert_called_once_with()
-    w.initialize.assert_called_once()
-    assert w.initialize.call_args.args[1]['evaluatedAt'] == AT + 1
+        return w.verify.return_value
+    w.verify.side_effect = verify
+    w.initialize.side_effect = HistoryConflict('changed')
+    with pytest.raises(HistoryConflict):
+        replace(w.source, browser=actor).owner_change('create', w.body, w.cancel)
+    assert w.initialize.call_count == int(limit == 'conflict')

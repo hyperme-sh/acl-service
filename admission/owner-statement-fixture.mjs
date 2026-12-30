@@ -1,6 +1,6 @@
-import {createECDH} from 'node:crypto';
+import {createECDH, createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {formatPrincipalKey, signWithKeyring} from 'sociacl-ids';
+import {agentDelegationBytes, formatPrincipalKey, signWithKeyring} from 'sociacl-ids';
 import {advanceOwnerChainFloor, OWNER_CHAIN_GENESIS_PREV_ID, ownerRotateBytes, ownerRotateId,
   signOwnerObjectRecord} from 'sociacl-ids/owner-chain';
 
@@ -21,7 +21,15 @@ const rotation = {...body, prevSig: take(signWithKeyring(previous, bytes, princi
 const forum = 'forum_' + formatPrincipalKey(principal) + '_' + '04'.repeat(16);
 const ownership = take(signOwnerObjectRecord({object: forum, owner: principal, issuedAt: fixture.now}, next, nextKey));
 const floor = take(advanceOwnerChainFloor(null, principal, [rotation], {now: fixture.now}));
-console.log(JSON.stringify({forum, floor, rows: [
+ecdh.setPrivateKey(scalar(3));
+const agentPoint = ecdh.getPublicKey();
+const agent = agentPoint.subarray(1,49).toString('base64url') + '.' + agentPoint.subarray(49).toString('base64url');
+const nonce = createHash('sha256').update(JSON.stringify(['s3rch-squad-enrollment-v1', forum])).digest('hex');
+const record = {v:1, principal, agent, audience:'https://s3r.ch', scopes:['forum:read'], nonce,
+  issuedAt:fixture.now, expiresAt:fixture.now+5};
+record.sig = take(signWithKeyring(next, agentDelegationBytes(record), nextKey));
+const delegation = {kind:'delegation', record};
+console.log(JSON.stringify({forum, floor, delegation, rows: [
   {kind: 'owner-rotate', soul: ownerRotateId(rotation), record: rotation},
   {kind: 'object', soul: forum, record: ownership},
 ]}));

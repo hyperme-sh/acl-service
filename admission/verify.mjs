@@ -17,11 +17,11 @@ function requireResult(result) {
   return result.value;
 }
 
-function verifyBrowserGraph(accounts, contextFor, now, graph) {
+function verifyBrowserGraph(accounts, contextFor, now, graph, timedForum) {
   const {browserResolution, ...input} = graph;
-  const verified = statementGraph(accounts, contextFor, now, input);
+  const verified = statementGraph(accounts, contextFor, now, input, timedForum);
   // Keep native floor resolution a separate protected read, but avoid a
-  // second Node startup inside the same one-second authority window.
+  // second Node startup during a single request.
   const creation = input.statementOnly === false && !input.rows.length && input.candidates.length === 2;
   const snapshot = input.statementOnly === true && !input.candidates.length;
   if ((!creation && !snapshot) || input.ownerResolution || input.rotationMode !== 'owner-chain')
@@ -33,7 +33,7 @@ function verifyBrowserGraph(accounts, contextFor, now, graph) {
   return JSON.stringify({...verified, resolution});
 }
 
-async function verify({principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, credentialClaims, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
+async function verify({timedForum, principal, trust, now, genesis, entries, record, grant, signature, peers, observe, graph, credentialLookup, credentialClaims, rotationRequest, agentGraph, groupGraph, groupObjectGraph, groupPolicyGraph, groupConsentGraph, groupWithdrawalGraph, groupCohortGraph, groupMemberStateGraph, mediaObject, mediaRecord, contactDocumentInput, deviceTransfer, testSignup, retireDelegations}) {
   if (retireDelegations) return JSON.stringify(retireDelegationRows(retireDelegations.rows, retireDelegations.principals));
   if (testSignup === true) {
     const binding = requireResult(verifyGenesisEpubRequest(genesis, principal, genesis.issuedAt, trust.policy));
@@ -118,8 +118,8 @@ async function verify({principal, trust, now, genesis, entries, record, grant, s
   if (contactDocumentInput) return JSON.stringify(contactDocument(accounts, contextFor, now, contactDocumentInput));
   if (rotationRequest) return JSON.stringify(walletRotationWitness(accounts, contextFor, now, principal, rotationRequest));
   if (credentialLookup) return JSON.stringify(credentialGraph(accounts, contextFor, now, credentialLookup, credentialClaims === true));
-  if (graph?.browserResolution !== undefined) return verifyBrowserGraph(accounts, contextFor, now, graph);
-  if (graph) return JSON.stringify(statementGraph(accounts, contextFor, now, graph));
+  if (graph?.browserResolution !== undefined) return verifyBrowserGraph(accounts, contextFor, now, graph, timedForum);
+  if (graph) return JSON.stringify(statementGraph(accounts, contextFor, now, graph, timedForum));
   if (agentGraph?.browserResolution !== undefined) {
     const {browserResolution, ...input} = agentGraph;
     if (!input.forum || input.publication || input.agentRequest) throw Error('invalid-delegation-resolution');
@@ -127,9 +127,9 @@ async function verify({principal, trust, now, genesis, entries, record, grant, s
       forum: input.forum, rotationMode: 'owner-chain', statementOnly: false,
       rows: input.statements, candidates: [], ownerResolution: browserResolution,
     });
-    return JSON.stringify({...delegationGraph(accounts, contextFor, now, input), resolution});
+    return JSON.stringify({...delegationGraph(accounts, contextFor, now, input, timedForum), resolution});
   }
-  if (agentGraph) return JSON.stringify(delegationGraph(accounts, contextFor, now, agentGraph));
+  if (agentGraph) return JSON.stringify(delegationGraph(accounts, contextFor, now, agentGraph, timedForum));
   const groupRequest = [
     ['groupMemberStateAuthority', groupMemberStateGraph],
     ['groupCohortAuthority', groupCohortGraph],

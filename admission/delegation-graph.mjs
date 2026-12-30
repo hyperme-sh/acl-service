@@ -22,7 +22,7 @@ export function retireDelegationRows(rows, principals) {
 
 // Called only with the adapter's complete, checkpoint-protected owner histories.
 // This verifies journal admission, not agent possession or object authorization.
-export function delegationGraph(accounts, contextFor, now, graph) {
+export function delegationGraph(accounts, contextFor, now, graph, timedForum = false) {
   const url = new URL(graph.audience);
   if (url.protocol !== 'https:' || url.origin !== graph.audience) throw Error('bad-audience');
   const forumOwner = graph.forum === undefined ? undefined : take(objectPrincipal(graph.forum));
@@ -191,5 +191,11 @@ export function delegationGraph(accounts, contextFor, now, graph) {
       statementOnly: true, rotationMode: 'owner-chain', publicationPrincipal: principal});
     return {publicationAuthorized: true};
   }
-  return {snapshot, heads};
+  if (!timedForum) return {snapshot, heads};
+  let decisionUntil = now + 10;
+  for (const row of [...held, ...proposed]) {
+    if (row.kind === 'delegation' && !cancelled.has(row.id) && row.record.expiresAt > now)
+      decisionUntil = Math.min(decisionUntil, row.record.expiresAt);
+  }
+  return {snapshot, heads, decisionUntil};
 }
