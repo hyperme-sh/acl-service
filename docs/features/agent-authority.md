@@ -43,3 +43,5 @@ floor updates. ACL confirms the saved revision, checkpoint, authority digest
 and floors even if the response arrives after the deadline. Auth checks
 grant expiry at use. For read-only Squad snapshots ACL checks the deadline
 again after confirmation. The deadline stays private.
+
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.

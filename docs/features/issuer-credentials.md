@@ -19,3 +19,5 @@ The existing read endpoint returns only version 1, tenant, source, evaluatedAt,
 the exact credential selector, principal and currentKey to that subject.
 The issuer discards the selector and publishes only the two SEA keys.
 See [delivery order](https://github.com/hyperme-sh/docs/blob/main/architecture/delivery-shapes.md).
+
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.
