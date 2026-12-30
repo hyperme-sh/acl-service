@@ -83,3 +83,5 @@ They load code before receiving any request. Each child reads one complete
 input from its private pipe and exits. No child, key material or verification
 result is reused. A cold start or an empty reserve uses a fresh child.
 The same clock, signature, floor, timeout and reauthorization checks apply.
+
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.
