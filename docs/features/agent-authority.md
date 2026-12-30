@@ -38,5 +38,8 @@ grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.
 Plane-only snapshots return currentKey from the verified owner chain alongside the original principal and signed record. Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY or S3RCH_PLANE_ACL_SUBJECT is a service configuration error. Logs name the variable only.
 
 Auth reads and Plane snapshots use the [forum decision window](browser-graphs.md).
-The signed grant expiry also bounds the final confirmation. ACL returns
-the original evaluation time and keeps the deadline private.
+Signed grant expiry caps the deadline. Plane checks it before committing
+floor updates. ACL confirms the saved revision, checkpoint, authority digest
+and floors even if the response arrives after the deadline. Auth checks
+grant expiry at use. For read-only Squad snapshots ACL checks the deadline
+again after confirmation. The deadline stays private.

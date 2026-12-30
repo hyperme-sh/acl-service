@@ -111,5 +111,5 @@ def resolve(config, selector, cancel):
     if (any(saved.get(k) != row[k] for k in ("revision", "checkpoint", "authorityDigest"))
             or saved.get("floors") != row["floors"] | advanced):
         raise HistoryConflict("Agent authority changed")
-    guard()
+    # Plane checked the deadline inside the transaction. Confirm the saved state above.
     return dict(version=1, **context, scope=config.scope, audience=config.audience, **selector, **grant)
