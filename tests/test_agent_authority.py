@@ -157,8 +157,9 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
     app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
     app.state.agent_authority_slots = asyncio.Semaphore(1)
     from acl_service.plane_startup import TEST_TENANT
-    monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "b"*64)
-    headers = {"X-Tenant-ID": TEST_TENANT, "X-Api-Key": "b"*64}
+    grant = Mock()
+    monkeypatch.setattr("acl_service.interfaces.api.agent_authority_routes.require_service", grant)
+    headers = {"X-Tenant-ID": TEST_TENANT, "Authorization": "Bearer service"}
     resolver = Mock(return_value={"snapshot": {"rows": []}})
     monkeypatch.setattr(authority, "resolve", resolver)
     monkeypatch.setattr(authority, "squad_binding", Mock(return_value=domain.config))
@@ -170,8 +171,4 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
             response = await client.post(path + "snapshot", headers=headers | change, json=SELECTOR)
             assert response.status_code == 403
         resolver.assert_called_once()
-        for bad in ("", "INVALID_PRIVATE_VALUE", "B"*64):
-            monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", bad)
-            assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 503
-        assert "S3RCH_TEST_PLANE_LOOKUP_KEY" in caplog.text
-        assert "INVALID_PRIVATE_VALUE" not in caplog.text
+        assert grant.call_args.args[1:] == ("svc-plane", "acl", "acl.squad.lookup")

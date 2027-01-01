@@ -38,3 +38,4 @@ grant after confirming the journal is unchanged. Requires hyperme-sh/plane#165.
 Plane-only snapshots return currentKey from the verified owner chain alongside the original principal and signed record. Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY or S3RCH_PLANE_ACL_SUBJECT is a service configuration error. Logs name the variable only.
 
 See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for agent floor updates and read-only Squad confirmations.
+The private snapshot POST accepts svc-plane with acl.squad.lookup for acl. The TEST tenant, journal selector, non-browser boundary and resolver limits remain in force. Set KEYCLOAK_ISSUER and KEYCLOAK_JWKS_URL for the deployment. See [HM-044](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md).

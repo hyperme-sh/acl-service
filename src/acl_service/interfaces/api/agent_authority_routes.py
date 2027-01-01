@@ -2,8 +2,7 @@
 import asyncio
 import json
 import re
-import os
-import secrets
+from acl_service.service_access import require_service
 import subprocess
 import threading
 from uuid import UUID
@@ -59,17 +58,10 @@ async def read(request: Request, tenant: UUID = Depends(require_matched_tenant),
 @squad_router.post("/{scope}/snapshot")
 async def snapshot(scope: str, request: Request):
     from acl_service.staged_identity import PLANE_SUBJECT, TEST_TENANT
-    import logging
-    expected = os.getenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "")
-    if not re.fullmatch("[0-9a-f]{64}", expected):
-        logging.getLogger(__name__).error("Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY")
-        raise refused(503, "Agent authority unavailable")
-    keys = request.headers.getlist("x-api-key")
     if (request.headers.getlist("x-tenant-id") != [TEST_TENANT]
-            or any(h in request.headers for h in ("authorization", "origin", "cookie"))
-            or len(keys) != 1
-            or not secrets.compare_digest(keys[0].encode(), expected.encode())):
+            or any(h in request.headers for h in ("x-api-key", "origin", "cookie"))):
         raise refused(403, "Agent authority refused")
+    await asyncio.to_thread(require_service, request, "svc-plane", "acl", "acl.squad.lookup")
     return await _lookup(request, UUID(TEST_TENANT), PLANE_SUBJECT, scope)
 
 

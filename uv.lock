@@ -17,7 +17,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.1" }]
+overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c2ae573637eb88465a85eaac14c88893f978f4e2" }]
 
 [[package]]
 name = "acl-service"
@@ -53,7 +53,7 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.2" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.1" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c2ae573637eb88465a85eaac14c88893f978f4e2" },
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "spanopticon-models", git = "https://github.com/hyperme-sh/controlplane-models.git?rev=v0.2.0" },
 ]
@@ -947,7 +947,7 @@ dependencies = [
 [[package]]
 name = "controlplane-identity"
 version = "0.16.1"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.1#4918430aa28157bc9c5e9b4bed3c377bf9244135" }
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c2ae573637eb88465a85eaac14c88893f978f4e2#c2ae573637eb88465a85eaac14c88893f978f4e2" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
