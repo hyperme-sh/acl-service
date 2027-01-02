@@ -78,9 +78,12 @@ async def _lookup(request, tenant, subject, scope):
         check_scope(tenant, subject)
 
     try:
-        if scope is not None:
-            await asyncio.to_thread(require_service, request, "svc-plane", "acl", "acl.squad.lookup")
         async with asyncio.timeout(4):
+            if scope is not None:
+                work = asyncio.create_task(asyncio.to_thread(
+                    require_service, request, "svc-plane", "acl", "acl.squad.lookup"
+                ))
+                await asyncio.shield(work)
             selector = await _body(request)
             if scope is None:
                 config = agent_authority.binding(state.credential_bindings, tenant, subject)
