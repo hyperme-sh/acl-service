@@ -31,13 +31,13 @@
       }
     },
     "platform_admin": {
-      "hyperme.sh": true,
+      "hyperme.sh": false,
       "spanopticon": true
     },
     "sea_public_key": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
     "version": 1
   },
-  "binding_sha256": "67edc80b92a9745d19b33ecbda5ddf56bcc246dc6693e119a078ad16aac64f02",
+  "binding_sha256": "eca0001e8f66fa1c233a49e19cc1270c51d0141f16a61adf0e23ac2c3c1c0a9f",
   "owner": {
     "broker": {
       "audience": "startup-isolated",
