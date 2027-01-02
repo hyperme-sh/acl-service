@@ -67,7 +67,12 @@ async def snapshot(scope: str, request: Request):
 async def _lookup(request, tenant, subject, scope):
     check_scope(tenant, subject)
     state = request.app.state
-    if not state.rate_limiter.allow(tenant, subject) or state.agent_authority_slots.locked():
+    # Limit verification work per connecting peer, never by an unverified claim.
+    bucket = subject
+    if scope is not None:
+        peer = request.client.host if request.client else "unknown"
+        bucket = f"squad-preauth:{peer}"
+    if not state.rate_limiter.allow(tenant, bucket) or state.agent_authority_slots.locked():
         raise refused(429, "Agent authority busy")
     await state.agent_authority_slots.acquire()
     stopped, work = threading.Event(), None
@@ -84,6 +89,8 @@ async def _lookup(request, tenant, subject, scope):
                     require_service, request, "svc-plane", "acl", "acl.squad.lookup"
                 ))
                 await asyncio.shield(work)
+                if not state.rate_limiter.allow(tenant, subject):
+                    raise refused(429, "Agent authority busy")
             selector = await _body(request)
             if scope is None:
                 config = agent_authority.binding(state.credential_bindings, tenant, subject)

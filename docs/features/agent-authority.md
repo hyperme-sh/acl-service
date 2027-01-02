@@ -43,3 +43,5 @@ The private snapshot POST accepts svc-plane with acl.squad.lookup for acl. The T
 The package and its transitive dependencies resolve the same [Identity source](https://github.com/hyperme-sh/controlplane-identity/pull/81) through the root uv override. The lock records the exact revision for development builds.
 
 The service and its transitive dependencies use the [Identity v0.16.2 Git tag](https://github.com/hyperme-sh/controlplane-identity/tree/v0.16.2). The Python distribution at that tag reports 0.16.1.
+
+Private Squad lookups charge verification work to the connecting peer. Only authenticated lookups consume the Plane subject quota. Both use the existing ACL rate setting.

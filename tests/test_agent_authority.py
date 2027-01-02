@@ -172,7 +172,21 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
         async with app.state.agent_authority_slots:
             assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
             grant.assert_not_called()
+        from fastapi import HTTPException
+        from acl_service.staged_identity import PLANE_SUBJECT
+        quota = app.state.rate_limiter.allow
+        quota.reset_mock()
+        grant.side_effect = HTTPException(401, "Invalid service grant")
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 401
+        assert quota.call_count == 1
+        assert quota.call_args.args[1] == "squad-preauth:127.0.0.1"
+        grant.side_effect = None
+        quota.side_effect = lambda tenant, bucket: bucket != PLANE_SUBJECT
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
+        resolver.assert_not_called()
+        quota.side_effect = None
         assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 200
+        assert quota.call_args.args[1] == PLANE_SUBJECT
         assert (await client.post(path + "append", headers=headers, json=SELECTOR)).status_code == 404
         for change in ({"X-Tenant-ID": str(domain.tenant)}, {"X-Api-Key": "a"*64}, {"Origin": AUDIENCE}):
             response = await client.post(path + "snapshot", headers=headers | change, json=SELECTOR)
