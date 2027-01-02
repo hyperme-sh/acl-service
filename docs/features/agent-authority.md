@@ -39,3 +39,5 @@ Plane-only snapshots return currentKey from the verified owner chain alongside t
 
 See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for agent floor updates and read-only Squad confirmations.
 The private snapshot POST accepts svc-plane with acl.squad.lookup for acl. The TEST tenant, journal selector, non-browser boundary and resolver limits remain in force. Set KEYCLOAK_ISSUER and KEYCLOAK_JWKS_URL for the deployment. See [HM-044](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md).
+
+The package and its transitive dependencies resolve the same [Identity source](https://github.com/hyperme-sh/controlplane-identity/pull/81) through the root uv override. The lock records the exact revision for development builds.
