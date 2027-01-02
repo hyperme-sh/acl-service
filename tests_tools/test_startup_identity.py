@@ -23,8 +23,8 @@ def fixture():
 class StartupTests(unittest.TestCase):
     def test_separate_exact_grants_and_login_alias(self):
         c,p=fixture();marker,grants=desired(c,p)
-        self.assertEqual(len(grants),9)
-        self.assertEqual(len({tuple(rule) for kind,rule in grants if kind=='p'}),8)
+        self.assertEqual(len(grants),6)
+        self.assertEqual(len({tuple(rule) for kind,rule in grants if kind=='p'}),5)
         self.assertEqual(grants[-1],('g',['user:opaque-person',c['binding']['sea_public_key']]))
         self.assertFalse(any('keycloak' in str(rule) or '*' in str(rule) for _,rule in grants))
 
@@ -86,7 +86,7 @@ class ExplicitGrantTests(unittest.TestCase):
         from acl_service._startup_contract import binding_fingerprint
         c,p=fixture()
         c['binding']['platform_admin']={'spanopticon':False,'hyperme.sh':True}
-        c['binding']['organizations']['fyberlabs']['roles']=['owner']
+        c['binding']['organizations']['example']['roles']=['owner']
         c['binding_sha256']=binding_fingerprint(c['binding'])
         p['mapping_sha256']=fingerprint(c)
         p['organizations'][0]['roles']=['owner']
