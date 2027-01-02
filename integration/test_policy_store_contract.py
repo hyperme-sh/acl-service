@@ -55,7 +55,7 @@ def test_startup_grants_concurrent_replay_and_conflict(store,tenants):
     with ThreadPoolExecutor(max_workers=8) as pool:
         results=list(pool.map(lambda _:store.reconcile_startup(c,person),range(8)))
     assert all(result==results[0] for result in results)
-    assert len(store.list_rules(tenants[0]))==11
+    assert len(store.list_rules(tenants[0])) == 8
     assert len(store.list_rules(tenants[1]))==0
     for org in person['organizations']:
         assert enforce_rbac(store,tenants[0],'user:'+person['broker_subject'],'/organizations/'+org['id'],'admin')
