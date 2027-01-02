@@ -112,7 +112,7 @@ def staged_owner(tmp_path, monkeypatch):
     for org in binding["organizations"].values():
         org["tenant_id"] = TENANT
     binding["platform_admin"]["spanopticon"] = False
-    binding["organizations"]["fyberlabs"]["roles"] = ["owner"]
+    binding["organizations"]["example"]["roles"] = ["owner"]
     config["owner"].update(network_id="hyperme.sh", tenant_id=TENANT,
                            profile={"email": startup.TEST_OPERATOR_EMAIL},
                            broker={"issuer": startup.TEST_ISSUER, "audience": "controlplane-frontend"})
