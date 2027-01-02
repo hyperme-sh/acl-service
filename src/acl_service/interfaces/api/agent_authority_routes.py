@@ -61,7 +61,6 @@ async def snapshot(scope: str, request: Request):
     if (request.headers.getlist("x-tenant-id") != [TEST_TENANT]
             or any(h in request.headers for h in ("x-api-key", "origin", "cookie"))):
         raise refused(403, "Agent authority refused")
-    await asyncio.to_thread(require_service, request, "svc-plane", "acl", "acl.squad.lookup")
     return await _lookup(request, UUID(TEST_TENANT), PLANE_SUBJECT, scope)
 
 
@@ -79,6 +78,8 @@ async def _lookup(request, tenant, subject, scope):
         check_scope(tenant, subject)
 
     try:
+        if scope is not None:
+            await asyncio.to_thread(require_service, request, "svc-plane", "acl", "acl.squad.lookup")
         async with asyncio.timeout(4):
             selector = await _body(request)
             if scope is None:

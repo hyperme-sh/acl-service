@@ -165,6 +165,13 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
     monkeypatch.setattr(authority, "squad_binding", Mock(return_value=domain.config))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
         path = "/internal/plane/scope/"
+        app.state.rate_limiter.allow = Mock(return_value=False)
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
+        grant.assert_not_called()
+        app.state.rate_limiter.allow.return_value = True
+        async with app.state.agent_authority_slots:
+            assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
+            grant.assert_not_called()
         assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 200
         assert (await client.post(path + "append", headers=headers, json=SELECTOR)).status_code == 404
         for change in ({"X-Tenant-ID": str(domain.tenant)}, {"X-Api-Key": "a"*64}, {"Origin": AUDIENCE}):
