@@ -10,7 +10,7 @@ import zipfile
 
 
 def tagged_source(requirement):
-    match = re.fullmatch(r'(controlplane-[a-z-]+|operator-ban-store|auth-service|spanopticon-models|spanopticon-tests|hypermesh-ticket|user-service) @ git\+https://github.com/hyperme-sh/([a-z-]+)\.git@(v[0-9]+\.[0-9]+\.[0-9]+)(#subdirectory=(?:core/user-service/contracts|core/user-service|compatibility))?', requirement)
+    match = re.fullmatch(r'(controlplane-[a-z-]+|operator-ban-store|auth-service|spanopticon-models|spanopticon-tests|hypermesh-ticket|user-service) @ git\+https://github.com/hyperme-sh/([a-z-]+)\.git@(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})(#subdirectory=(?:core/user-service/contracts|core/user-service|compatibility))?', requirement)
     if not match:
         raise ValueError('Unsupported dependency tag')
     name, repo, revision, subdirectory = match.groups()
