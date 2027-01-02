@@ -235,7 +235,7 @@ def test_staged_reconcile_and_exact_permissions(staged_owner):
         for obj, act, expected in (
             ("/marketplace/listings", "create", True),
             ("/marketplace/listings", "purchase", False),
-            ("/platform/hyperme.sh", "admin", True),
+            ("/platform/hyperme.sh", "admin", False),
             ("/platform/spanopticon", "admin", False),
             ("/platform/keycloak", "admin", False),
             ("/organizations/foreign", "admin", False),
