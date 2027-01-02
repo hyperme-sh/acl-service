@@ -9,7 +9,7 @@
       "tenant_id": "00000000-0000-4000-8000-000000000101"
     },
     "keycloak_admin": {
-      "enabled": true,
+      "enabled": false,
       "realm": "isolated"
     },
     "organizations": {
@@ -37,7 +37,7 @@
     "sea_public_key": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
     "version": 1
   },
-  "binding_sha256": "eca0001e8f66fa1c233a49e19cc1270c51d0141f16a61adf0e23ac2c3c1c0a9f",
+  "binding_sha256": "d67af111836d87fc59ab9873044d2853206aff42e7b626d27da9fcce6f9f0e4c",
   "owner": {
     "broker": {
       "audience": "startup-isolated",
