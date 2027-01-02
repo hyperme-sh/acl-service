@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -14,7 +14,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.1" }]
+overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=4cd451f782b8687815243b217f1686089c64f25c" }]
 
 [[package]]
 name = "acl-service"
@@ -52,7 +52,7 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.2" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.1" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=4cd451f782b8687815243b217f1686089c64f25c" },
     { name = "cryptography", specifier = ">=46.0.0" },
     { name = "spanopticon-models", git = "https://github.com/hyperme-sh/controlplane-models.git?rev=v0.2.0" },
 ]
@@ -958,8 +958,8 @@ dependencies = [
 
 [[package]]
 name = "controlplane-identity"
-version = "0.16.1"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.1#4918430aa28157bc9c5e9b4bed3c377bf9244135" }
+version = "0.16.2"
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=4cd451f782b8687815243b217f1686089c64f25c#4cd451f782b8687815243b217f1686089c64f25c" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -1127,7 +1127,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.166.0"
+version = "0.170.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -1138,9 +1138,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/63/f2aeefc037d4057c2c8d81fe7f1062c62e62a33b3e04339a2b5f5e036e65/fastapi-0.166.0.tar.gz", hash = "sha256:187beb3fa5a749e0644fe90fd4b4cd9f0569e67dc04901b04da9a941a19c2db7", size = 562581, upload-time = "2026-12-09T00:21:14.793Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ff/94/28163f3a392f83d23ddc1982ccea91be34fb30c95c9c4eea837c15ffb05f/fastapi-0.170.10.tar.gz", hash = "sha256:eb0d3968a3666e4116bc833eecbec9c677578772282837747a0558f134e54f7b", size = 585588, upload-time = "2027-01-02T13:39:33.133Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/48/610571d52434f658a11439e19273e8231c3de266533137153d998c017670/fastapi-0.166.0-py3-none-any.whl", hash = "sha256:1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011", size = 161541, upload-time = "2026-12-09T00:21:13.262Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/11/2f24ed25ad33ae0d465238d06ac4866ae549f8a591d2dc2b1252a1e0ae5a/fastapi-0.170.10-py3-none-any.whl", hash = "sha256:540e7531caed306c8771d81e4c39a066b6be36acfaf2ccfdc9aa5bc69e42f30c", size = 171214, upload-time = "2027-01-02T13:39:31.754Z" },
 ]
 
 [package.optional-dependencies]

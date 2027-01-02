@@ -112,7 +112,7 @@ def staged_owner(tmp_path, monkeypatch):
     for org in binding["organizations"].values():
         org["tenant_id"] = TENANT
     binding["platform_admin"]["spanopticon"] = False
-    binding["organizations"]["fyberlabs"]["roles"] = ["owner"]
+    binding["organizations"]["example"]["roles"] = ["owner"]
     config["owner"].update(network_id="hyperme.sh", tenant_id=TENANT,
                            profile={"email": startup.TEST_OPERATOR_EMAIL},
                            broker={"issuer": startup.TEST_ISSUER, "audience": "controlplane-frontend"})
@@ -225,7 +225,7 @@ def test_staged_reconcile_and_exact_permissions(staged_owner):
             response = client.post("/api/v1/internal/startup/reconcile", json=body,
                                    headers={"Authorization": "Bearer writer"})
             assert response.status_code == 200
-            assert response.json() == dict(body, status="reconciled", person_id=PERSON, grant_count=7)
+            assert response.json() == dict(body, status="reconciled", person_id=PERSON, grant_count=4)
         assert put.call_count == 2
 
         def check(obj, act):
@@ -235,7 +235,7 @@ def test_staged_reconcile_and_exact_permissions(staged_owner):
         for obj, act, expected in (
             ("/marketplace/listings", "create", True),
             ("/marketplace/listings", "purchase", False),
-            ("/platform/hyperme.sh", "admin", True),
+            ("/platform/hyperme.sh", "admin", False),
             ("/platform/spanopticon", "admin", False),
             ("/platform/keycloak", "admin", False),
             ("/organizations/foreign", "admin", False),

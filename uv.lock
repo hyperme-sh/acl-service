@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
@@ -17,7 +17,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.2" }]
+overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=4cd451f782b8687815243b217f1686089c64f25c" }]
 
 [[package]]
 name = "acl-service"
@@ -53,7 +53,7 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.2" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.2" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=4cd451f782b8687815243b217f1686089c64f25c" },
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "spanopticon-models", git = "https://github.com/hyperme-sh/controlplane-models.git?rev=v0.2.0" },
 ]
@@ -946,8 +946,8 @@ dependencies = [
 
 [[package]]
 name = "controlplane-identity"
-version = "0.16.1"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.2#6360f4a3f1b597e891c9c7161e540e81da1c4c52" }
+version = "0.16.2"
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=4cd451f782b8687815243b217f1686089c64f25c#4cd451f782b8687815243b217f1686089c64f25c" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },

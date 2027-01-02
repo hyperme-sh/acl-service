@@ -13,7 +13,7 @@
       "realm": "isolated"
     },
     "organizations": {
-      "fyberlabs": {
+      "example": {
         "organization_id": "00000000-0000-4000-8000-000000000200",
         "roles": [
           "admin",
@@ -28,24 +28,16 @@
           "owner"
         ],
         "tenant_id": "00000000-0000-4000-8000-000000000103"
-      },
-      "tennesseewindage": {
-        "organization_id": "00000000-0000-4000-8000-000000000201",
-        "roles": [
-          "admin",
-          "owner"
-        ],
-        "tenant_id": "00000000-0000-4000-8000-000000000103"
       }
     },
     "platform_admin": {
-      "hyperme.sh": true,
+      "hyperme.sh": false,
       "spanopticon": true
     },
     "sea_public_key": "qofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3.NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
     "version": 1
   },
-  "binding_sha256": "9a144c38e96d6e5104cac5825cd0542ad3c23159caffad9e098fa9d2500e4690",
+  "binding_sha256": "eca0001e8f66fa1c233a49e19cc1270c51d0141f16a61adf0e23ac2c3c1c0a9f",
   "owner": {
     "broker": {
       "audience": "startup-isolated",
