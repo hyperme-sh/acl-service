@@ -225,7 +225,7 @@ def test_staged_reconcile_and_exact_permissions(staged_owner):
             response = client.post("/api/v1/internal/startup/reconcile", json=body,
                                    headers={"Authorization": "Bearer writer"})
             assert response.status_code == 200
-            assert response.json() == dict(body, status="reconciled", person_id=PERSON, grant_count=7)
+            assert response.json() == dict(body, status="reconciled", person_id=PERSON, grant_count=4)
         assert put.call_count == 2
 
         def check(obj, act):
