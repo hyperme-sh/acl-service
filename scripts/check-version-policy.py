@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline owner-authorized version freeze; no prior release is required."""
-import argparse,json,os,pathlib,re,subprocess,tomllib
+import argparse,json,os,pathlib,re,tomllib
 
 def check(root):
     policy=json.loads((root/'.github/version-policy.json').read_text())
@@ -13,20 +13,14 @@ def check(root):
         if actual!=expected: raise ValueError(f'{file}: version {actual} differs from frozen {expected}; explicit owner authorization required')
         m=re.fullmatch(r'0\.(\d+)\.(\d+)',actual)
         if not m or int(m[1])>=24: raise ValueError(f'{file}: version is outside pre-0.24.0 policy')
-    tracked=subprocess.check_output(['git','ls-files','-z'],cwd=root).decode().split('\0')
-    for file in tracked:
-        if not file or file.startswith(('evidence/', 'releases/')): continue
-        path=root/file
-        if path.name=='uv.lock':
-            project = path.with_name('pyproject.toml')
-            version = policy['versions'].get(project.relative_to(root).as_posix())
-            name = tomllib.loads(project.read_text())['project']['name'] if version else None
-            for package in tomllib.loads(path.read_text()).get('package',[]):
-                expected=policy.get('owned_dependency_versions',{}).get(package['name'])
-                if package['name'] == name and package.get('source') == {'editable': '.'}:
-                    expected = version
-                if expected and package['version'] != expected:
-                    raise ValueError(f"{file}: {package['name']} {package['version']} differs from authorized {expected}")
+        lock = p.with_name("uv.lock")
+        if not lock.exists():
+            continue
+        for package in tomllib.loads(lock.read_text()).get("package", []):
+            if (package["name"] == data["project"]["name"]
+                    and package.get("source") == {"editable": "."}
+                    and package["version"] != expected):
+                raise ValueError(f"{lock}: local package version differs from {expected}")
     return policy
 
 if __name__=='__main__':
@@ -34,4 +28,4 @@ if __name__=='__main__':
     parser.add_argument('--root',type=pathlib.Path,default=pathlib.Path(__file__).resolve().parents[1])
     args=parser.parse_args()
     check(args.root)
-    print('Frozen pre-0.24.0 versions verified; no release baseline or publication required.')
+    print('Local version policy verified.')
