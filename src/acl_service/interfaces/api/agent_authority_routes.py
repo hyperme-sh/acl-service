@@ -2,8 +2,7 @@
 import asyncio
 import json
 import re
-import os
-import secrets
+from acl_service.service_access import require_service
 import subprocess
 import threading
 from uuid import UUID
@@ -59,16 +58,8 @@ async def read(request: Request, tenant: UUID = Depends(require_matched_tenant),
 @squad_router.post("/{scope}/snapshot")
 async def snapshot(scope: str, request: Request):
     from acl_service.staged_identity import PLANE_SUBJECT, TEST_TENANT
-    import logging
-    expected = os.getenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "")
-    if not re.fullmatch("[0-9a-f]{64}", expected):
-        logging.getLogger(__name__).error("Missing or invalid S3RCH_TEST_PLANE_LOOKUP_KEY")
-        raise refused(503, "Agent authority unavailable")
-    keys = request.headers.getlist("x-api-key")
     if (request.headers.getlist("x-tenant-id") != [TEST_TENANT]
-            or any(h in request.headers for h in ("authorization", "origin", "cookie"))
-            or len(keys) != 1
-            or not secrets.compare_digest(keys[0].encode(), expected.encode())):
+            or any(h in request.headers for h in ("x-api-key", "origin", "cookie"))):
         raise refused(403, "Agent authority refused")
     return await _lookup(request, UUID(TEST_TENANT), PLANE_SUBJECT, scope)
 
@@ -76,7 +67,12 @@ async def snapshot(scope: str, request: Request):
 async def _lookup(request, tenant, subject, scope):
     check_scope(tenant, subject)
     state = request.app.state
-    if not state.rate_limiter.allow(tenant, subject) or state.agent_authority_slots.locked():
+    # Limit verification work per connecting peer, never by an unverified claim.
+    bucket = subject
+    if scope is not None:
+        peer = request.client.host if request.client else "unknown"
+        bucket = f"squad-preauth:{peer}"
+    if not state.rate_limiter.allow(tenant, bucket) or state.agent_authority_slots.locked():
         raise refused(429, "Agent authority busy")
     await state.agent_authority_slots.acquire()
     stopped, work = threading.Event(), None
@@ -88,6 +84,13 @@ async def _lookup(request, tenant, subject, scope):
 
     try:
         async with asyncio.timeout(4):
+            if scope is not None:
+                work = asyncio.create_task(asyncio.to_thread(
+                    require_service, request, "svc-plane", "acl", "acl.squad.lookup"
+                ))
+                await asyncio.shield(work)
+                if not state.rate_limiter.allow(tenant, subject):
+                    raise refused(429, "Agent authority busy")
             selector = await _body(request)
             if scope is None:
                 config = agent_authority.binding(state.credential_bindings, tenant, subject)

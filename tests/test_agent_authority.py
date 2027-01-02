@@ -157,21 +157,71 @@ async def test_plane_snapshot_requires_matching_read_only_service(monkeypatch, d
     app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
     app.state.agent_authority_slots = asyncio.Semaphore(1)
     from acl_service.plane_startup import TEST_TENANT
-    monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", "b"*64)
-    headers = {"X-Tenant-ID": TEST_TENANT, "X-Api-Key": "b"*64}
+    grant = Mock()
+    monkeypatch.setattr("acl_service.interfaces.api.agent_authority_routes.require_service", grant)
+    headers = {"X-Tenant-ID": TEST_TENANT, "Authorization": "Bearer service"}
     resolver = Mock(return_value={"snapshot": {"rows": []}})
     monkeypatch.setattr(authority, "resolve", resolver)
     monkeypatch.setattr(authority, "squad_binding", Mock(return_value=domain.config))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
         path = "/internal/plane/scope/"
+        app.state.rate_limiter.allow = Mock(return_value=False)
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
+        grant.assert_not_called()
+        app.state.rate_limiter.allow.return_value = True
+        async with app.state.agent_authority_slots:
+            assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
+            grant.assert_not_called()
+        from fastapi import HTTPException
+        from acl_service.staged_identity import PLANE_SUBJECT
+        quota = app.state.rate_limiter.allow
+        quota.reset_mock()
+        grant.side_effect = HTTPException(401, "Invalid service grant")
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 401
+        assert quota.call_count == 1
+        assert quota.call_args.args[1] == "squad-preauth:127.0.0.1"
+        grant.side_effect = None
+        quota.side_effect = lambda tenant, bucket: bucket != PLANE_SUBJECT
+        assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 429
+        resolver.assert_not_called()
+        quota.side_effect = None
         assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 200
+        assert quota.call_args.args[1] == PLANE_SUBJECT
         assert (await client.post(path + "append", headers=headers, json=SELECTOR)).status_code == 404
         for change in ({"X-Tenant-ID": str(domain.tenant)}, {"X-Api-Key": "a"*64}, {"Origin": AUDIENCE}):
             response = await client.post(path + "snapshot", headers=headers | change, json=SELECTOR)
             assert response.status_code == 403
         resolver.assert_called_once()
-        for bad in ("", "INVALID_PRIVATE_VALUE", "B"*64):
-            monkeypatch.setenv("S3RCH_TEST_PLANE_LOOKUP_KEY", bad)
-            assert (await client.post(path + "snapshot", headers=headers, json=SELECTOR)).status_code == 503
-        assert "S3RCH_TEST_PLANE_LOOKUP_KEY" in caplog.text
-        assert "INVALID_PRIVATE_VALUE" not in caplog.text
+        assert grant.call_args.args[1:] == ("svc-plane", "acl", "acl.squad.lookup")
+
+
+@pytest.mark.asyncio
+async def test_cancelled_snapshot_keeps_slot_until_validation_finishes(monkeypatch):
+    from acl_service.interfaces.api import agent_authority_routes as routes
+    from acl_service.staged_identity import TEST_TENANT
+
+    app = FastAPI()
+    app.include_router(routes.squad_router)
+    app.state.rate_limiter = SimpleNamespace(allow=lambda *_: True)
+    slots = app.state.agent_authority_slots = asyncio.Semaphore(1)
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def validation(fn, *args):
+        assert fn is routes.require_service
+        entered.set()
+        await finish.wait()
+
+    monkeypatch.setattr(routes.asyncio, "to_thread", validation)
+    headers = {"X-Tenant-ID": TEST_TENANT, "Authorization": "Bearer fixture"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://acl") as client:
+        task = asyncio.create_task(client.post("/internal/plane/scope/snapshot", headers=headers, json=SELECTOR))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert slots.locked()
+        finally:
+            finish.set()
+        await asyncio.wait_for(slots.acquire(), 2)
+        slots.release()
